@@ -83,10 +83,10 @@
                                 <th>产品数</th>
                                 <th>销售数量</th>
                                 <th>订单金额</th>
-                                <th>下单日期</th>
+                                <th class="text-nowrap">下单日期</th>
                                 <th>预计发货日期</th>
                                 <th>客户需求到货日</th>
-                                <th>预警</th>
+                                <th class="text-nowrap">预警</th>
                                 <th>订单状态</th>
                                 <th>发货进度</th>
                                 <th>回款状态</th>
@@ -376,10 +376,10 @@ function loadOrders(status, keyword) {
                         <td>${itemCount} 项</td>
                         <td><strong>${totalQuantity}</strong></td>
                         <td>${orderMoney(order, order.total_amount || totalAmount)}</td>
-                        <td>${formatDate(order.order_date)}</td>
+                        <td class="text-nowrap">${formatDate(order.order_date)}</td>
                         <td>${formatDate(order.expected_shipping_date)}</td>
                         <td>${formatDate(order.customer_required_date)}</td>
-                        <td>${warnHtml(order.warning_level, order.warning_label)}</td>
+                        <td class="text-nowrap">${warnHtml(order.warning_level, order.warning_label)}</td>
                         <td>${statusCell}</td>
                         <td>${progressCell}</td>
                         <td>${payment}</td>
