@@ -17,6 +17,9 @@
                     <button class="btn btn-warning btn-sm me-2" data-bs-toggle="modal" data-bs-target="#outboundModal">
                         <i class="bi bi-box-arrow-right"></i> 成品出库
                     </button>
+                    <a class="btn btn-outline-primary btn-sm me-2" href="/product-series">
+                        <i class="bi bi-diagram-3"></i> 产品系列
+                    </a>
                     <a class="btn btn-primary btn-sm" href="/products/form">
                         <i class="bi bi-plus-circle"></i> 添加产品
                     </a>
@@ -255,7 +258,7 @@ function loadProducts() {
                                <button class="btn btn-danger btn-sm" onclick="deleteProduct(${p.id})">删除</button>`;
                 }
                 var row = `
-                    <tr>
+                    <tr data-product-id="${p.id}" data-search-order="${index}">
                         <td>${index + 1}</td>
                         <td><strong>${escapeOut(p.name)}</strong></td>
                         <td>${escapeOut(p.spec || '-')}</td>
@@ -283,12 +286,29 @@ function loadProducts() {
 }
 
 // 搜索功能
+var productSearchTimer = null;
 function applySearch() {
-    var searchText = $('#searchProduct').val().toLowerCase();
-    $('#productTableBody tr').each(function() {
-        var name = $(this).find('td:eq(1)').text().toLowerCase();
-        $(this).toggle(name.indexOf(searchText) > -1);
-    });
+    var searchText = ($('#searchProduct').val() || '').trim();
+    clearTimeout(productSearchTimer);
+    productSearchTimer = setTimeout(function () {
+        if (!searchText) {
+            $('#productTableBody tr').show().sort(function (a, b) { return Number($(a).attr('data-search-order')) - Number($(b).attr('data-search-order')); }).appendTo('#productTableBody');
+            return;
+        }
+        $.ajax({
+            url: '/api/search?type=product&limit=200&q=' + encodeURIComponent(searchText),
+            method: 'GET',
+            success: function (results) {
+                var byId = {};
+                $('#productTableBody tr').each(function () { byId[String($(this).attr('data-product-id'))] = $(this).hide(); });
+                (results || []).forEach(function (item) {
+                    var row = byId[String(item.id)];
+                    if (row) row.show().appendTo('#productTableBody');
+                });
+            },
+            error: function () { $('#productTableBody tr').show(); }
+        });
+    }, 220);
 }
 
 $(document).ready(function() {
@@ -378,18 +398,23 @@ function loadProductionMaterials() {
     });
 }
 
-function loadProductionBom(productID) {
-    if (!productID || productionBomCache[productID]) {
+function loadProductionBom(productID, inkSeriesID) {
+    if (!productID) {
+        renderProductionSummary();
+        return;
+    }
+    var cacheKey = String(productID) + ':' + String(inkSeriesID || 0);
+    if (productionBomCache[cacheKey]) {
         renderProductionSummary();
         return;
     }
     $.ajax({
-        url: '/api/products/get?id=' + encodeURIComponent(productID),
+        url: '/api/products/bom-preview?product_id=' + encodeURIComponent(productID) + '&ink_series_id=' + encodeURIComponent(inkSeriesID || 0),
         method: 'GET',
         success: function(data) {
-            productionBomCache[productID] = {
-                name: data.name || ('产品#' + productID),
-                bom: data.bom || []
+            productionBomCache[cacheKey] = {
+                name: '产品#' + productID,
+                bom: data.items || []
             };
             renderProductionSummary();
         },
@@ -577,6 +602,7 @@ function renderProductionSummary() {
     if (!rows.length) {
         $('#productionBomInfo').empty();
         return;
+        $("#productionActualBOMRows").empty();
     }
     var aggregate = {};
     var noBomNames = [];
@@ -613,7 +639,47 @@ function renderProductionSummary() {
         html += '<span class="text-muted">正在加载BOM…</span>';
     }
     $('#productionBomInfo').html(html);
+    renderProductionActualBOM(rows);
 }
+function productionRowBOMLines(row) {
+    try {
+        var parsed = JSON.parse(row.bom_json || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function renderProductionActualBOM(rows) {
+    var oldValues = {};
+    $('#productionActualBOMRows .production-actual-qty').each(function() {
+        var key = $(this).attr('data-key');
+        if (key) oldValues[key] = $(this).val();
+    });
+    var html = '';
+    rows.forEach(function(r, rowIndex) {
+        var lines = productionRowBOMLines(r);
+        var cached = productionBomCache[String(r.product_id) + ':' + String(r.ink_series_id || 0)];
+        if (!lines.length && cached) lines = cached.bom || [];
+        lines.forEach(function(line) {
+            var rawID = parseInt(line.raw_material_id, 10) || 0;
+            if (!rawID) return;
+            var perUnit = line.quantity_per_unit != null ? Number(line.quantity_per_unit) : Number(line.quantity || 0);
+            var planned = perUnit * Number(r.quantity || 0);
+            var key = String(rowIndex) + ':' + String(rawID);
+            var value = oldValues[key] !== undefined ? oldValues[key] : qtyText(planned);
+            var label = line.raw_material_name || productionMaterialName(rawID);
+            html += '<div class="row g-2 align-items-center production-actual-bom-row mb-1" data-row-index="' + rowIndex + '" data-raw-material-id="' + rawID + '" data-planned="' + planned + '">' +
+                '<div class="col-md-6 small">' + escapeOut(r.name || ('产品#' + r.product_id)) + ' / ' + escapeOut(label) + '</div>' +
+                '<div class="col-md-2 small text-muted">计划 ' + qtyText(planned) + '</div>' +
+                '<div class="col-md-3"><input type="number" class="form-control form-control-sm production-actual-qty" min="0" step="0.001" data-key="' + key + '" value="' + escapeOut(value) + '"></div>' +
+                '<div class="col-md-1 small text-muted">' + escapeOut(line.unit || '') + '</div>' +
+                '</div>';
+        });
+    });
+    $('#productionActualBOMRows').html(html || '<div class="small text-muted">暂无 BOM 领料明细</div>');
+}
+
 
 function initProductionEvents() {
     $(document).on('input', '.production-qty', function() {
@@ -636,7 +702,7 @@ function validateProductionRows() {
     }
     var items = [];
     var error = '';
-    rows.each(function() {
+    rows.each(function(index) {
         var row = $(this);
         var input = row.find('.production-product-input');
         if (productionProductAutocomplete) {
@@ -653,8 +719,22 @@ function validateProductionRows() {
             error = '请输入“' + (name || '所选产品') + '”的有效入库数量';
             return false;
         }
-        items.push({ product_id: productID, quantity: qty });
-        return true;
+        var actualBOM = [];
+        $('#productionActualBOMRows .production-actual-bom-row[data-row-index="' + index + '"]').each(function() {
+            var actualRow = $(this);
+            var rawID = parseInt(actualRow.attr('data-raw-material-id'), 10) || 0;
+            var actualQty = parseFloat(actualRow.find('.production-actual-qty').val());
+            if (rawID > 0 && !isNaN(actualQty) && actualQty >= 0) {
+                actualBOM.push({ raw_material_id: rawID, actual_quantity: actualQty });
+            }
+        });
+        items.push({
+            product_id: productID,
+            order_item_id: parseInt(row.find('.production-order-item-id').val(), 10) || 0,
+            ink_series_id: parseInt(row.find('.production-ink-series-id').val(), 10) || 0,
+            quantity: qty,
+            bom: actualBOM
+        });
     });
     if (error) {
         return { error: error };

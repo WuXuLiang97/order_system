@@ -158,6 +158,9 @@
                         <i class="bi bi-exclamation-triangle"></i> 库存预警
                     </button>
                     {{if .Can "material:manage"}}
+                    <a class="btn btn-outline-primary btn-sm me-2" href="/ink-series">
+                        <i class="bi bi-palette"></i> 墨水系列
+                    </a>
                     <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addMaterialModal">
                         <i class="bi bi-plus-circle"></i> 添加原材料
                     </button>
@@ -225,6 +228,31 @@
                         <label class="form-label">规格型号</label>
                         <input type="text" class="form-control" id="addSpec">
                     </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">物料分类</label>
+                            <select class="form-select" id="addCategory">
+                                <option value="other">其他</option>
+                                <option value="ink">墨水</option>
+                                <option value="packaging">包装</option>
+                                <option value="auxiliary">助剂</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色槽位</label>
+                            <input type="number" class="form-control" id="addColorSlot" min="0" step="1" value="0">
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色代码</label>
+                            <input type="text" class="form-control" id="addColorCode" placeholder="如 C/M/Y/BK/LC/LM">
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色名称</label>
+                            <input type="text" class="form-control" id="addColorName" placeholder="如 青色">
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label">库存</label>
                         <input type="number" class="form-control" id="addStock" value="0" step="any">
@@ -274,6 +302,31 @@
                     <div class="mb-3">
                         <label class="form-label">规格型号</label>
                         <input type="text" class="form-control" id="editSpec">
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">物料分类</label>
+                            <select class="form-select" id="editCategory">
+                                <option value="other">其他</option>
+                                <option value="ink">墨水</option>
+                                <option value="packaging">包装</option>
+                                <option value="auxiliary">助剂</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色槽位</label>
+                            <input type="number" class="form-control" id="editColorSlot" min="0" step="1">
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色代码</label>
+                            <input type="text" class="form-control" id="editColorCode">
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">颜色名称</label>
+                            <input type="text" class="form-control" id="editColorName">
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label">库存</label>
@@ -509,9 +562,9 @@ function loadMaterials() {
                             </div>`;
                 }
                 var row = `
-                    <tr class="${statusClass} raw-material-row">
+                    <tr class="${statusClass} raw-material-row" data-material-id="${m.id}" data-search-order="${index}">
                         <td class="raw-material-cell-index">${index + 1}</td>
-                        <td class="raw-material-cell-name" data-label="名称"><strong>${m.name}</strong></td>
+                        <td class="raw-material-cell-name" data-label="名称"><strong>${m.name}</strong>${(m.material_category === 'ink' || m.color_code) ? `<div class="small text-muted">${m.material_category === 'ink' ? '墨水 / ' : ''}${m.color_code || ''} ${m.color_name || ''}</div>` : ''}</td>
                         <td class="raw-material-cell-spec" data-label="规格型号">${m.spec || '-'}</td>
                         <td class="raw-material-cell-stock" data-label="实际库存">${Number(m.stock || 0).toFixed(3)}</td>
                         <td class="raw-material-cell-reserved" data-label="订单占用">${Number(m.reserved_stock || 0).toFixed(3)}</td>
@@ -539,13 +592,33 @@ function loadMaterials() {
     });
 }
 
-// 搜索功能
+// 搜索功能：调用后端统一 ngram 搜索并按权重排序
+var rawMaterialSearchTimer = null;
 function applySearch() {
-    var searchText = $('#searchInput').val().toLowerCase();
-    $('#materialTableBody tr').each(function() {
-        var rowText = $(this).text().toLowerCase();
-        $(this).toggle(rowText.indexOf(searchText) > -1);
-    });
+    var searchText = ($('#searchInput').val() || '').trim();
+    clearTimeout(rawMaterialSearchTimer);
+    rawMaterialSearchTimer = setTimeout(function () {
+        if (!searchText) {
+            var rows = $('#materialTableBody tr').show();
+            rows.sort(function (a, b) { return Number($(a).attr('data-search-order')) - Number($(b).attr('data-search-order')); }).appendTo('#materialTableBody');
+            return;
+        }
+        $.ajax({
+            url: '/api/search?type=raw_material&limit=200&q=' + encodeURIComponent(searchText),
+            method: 'GET',
+            success: function (results) {
+                var byId = {};
+                $('#materialTableBody tr').each(function () { byId[String($(this).attr('data-material-id'))] = $(this).hide(); });
+                (results || []).forEach(function (item) {
+                    var row = byId[String(item.id)];
+                    if (row) row.show().appendTo('#materialTableBody');
+                });
+            },
+            error: function () {
+                $('#materialTableBody tr').show();
+            }
+        });
+    }, 220);
 }
 
 // 搜索输入监听
@@ -559,6 +632,10 @@ function addMaterial() {
     var data = {
         name: $('#addName').val().trim(),
         spec: $('#addSpec').val().trim(),
+        material_category: $('#addCategory').val(),
+        color_code: $('#addColorCode').val().trim(),
+        color_name: $('#addColorName').val().trim(),
+        color_slot: parseInt($('#addColorSlot').val(), 10) || 0,
         stock: parseFloat($('#addStock').val()) || 0,
         unit: $('#addUnit').val().trim(),
         min_stock: parseFloat($('#addMinStock').val()) || 0,
@@ -600,6 +677,10 @@ function editMaterial(id) {
             $('#editId').val(data.id);
             $('#editName').val(data.name);
             $('#editSpec').val(data.spec || '');
+            $('#editCategory').val(data.material_category || 'other');
+            $('#editColorCode').val(data.color_code || '');
+            $('#editColorName').val(data.color_name || '');
+            $('#editColorSlot').val(data.color_slot || 0);
             $('#editStock').val(data.stock);
             $('#editUnit').val(data.unit);
             $('#editMinStock').val(data.min_stock);
@@ -619,8 +700,12 @@ function editMaterial(id) {
 function updateMaterial() {
     var data = {
         id: parseInt($('#editId').val()),
-        name: $('#editName').val().trim(),
         spec: $('#editSpec').val().trim(),
+        name: $('#editName').val().trim(),
+        material_category: $('#editCategory').val(),
+        color_code: $('#editColorCode').val().trim(),
+        color_name: $('#editColorName').val().trim(),
+        color_slot: parseInt($('#editColorSlot').val(), 10) || 0,
         unit: $('#editUnit').val().trim(),
         min_stock: parseFloat($('#editMinStock').val()) || 0,
         price: parseFloat($('#editPrice').val()) || 0,

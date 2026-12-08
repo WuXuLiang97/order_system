@@ -10,13 +10,18 @@ import (
 
 // productionOrderItemView 描述订单中可用于生产入库的产品明细，不暴露订单价格。
 type productionOrderItemView struct {
-	ProductID         int     `json:"product_id"`
-	ProductName       string  `json:"product_name"`
-	Spec              string  `json:"spec"`
-	Unit              string  `json:"unit"`
-	Quantity          int     `json:"quantity"`
-	ShippedQuantity   float64 `json:"shipped_quantity"`
-	RemainingQuantity float64 `json:"remaining_quantity"`
+	OrderItemID       int                       `json:"order_item_id"`
+	ProductID         int                       `json:"product_id"`
+	ProductName       string                    `json:"product_name"`
+	Spec              string                    `json:"spec"`
+	Unit              string                    `json:"unit"`
+	InkSeriesID       int                       `json:"ink_series_id"`
+	InkSeriesCode     string                    `json:"ink_series_code"`
+	InkSeriesName     string                    `json:"ink_series_name"`
+	Quantity          int                       `json:"quantity"`
+	ShippedQuantity   float64                   `json:"shipped_quantity"`
+	RemainingQuantity float64                   `json:"remaining_quantity"`
+	BOM               []models.OrderItemBOMLine `json:"bom"`
 }
 
 // productionOrderView 是生产入库时可按订单带入的订单及未发货明细。
@@ -39,15 +44,18 @@ func ListProductionOrders(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := models.DB.Query(`
 		SELECT o.id, o.order_no, o.customer_name, o.order_date, o.status,
-		       oi.product_id, p.name, COALESCE(p.spec, ''), COALESCE(p.unit, ''),
+		       oi.id, oi.product_id, p.name, COALESCE(p.spec, ''), COALESCE(p.unit, ''),
+		       oi.ink_series_id, COALESCE(ins.code, ''), COALESCE(ins.name, ''),
 		       oi.quantity, COALESCE(SUM(poi.quantity), 0) AS shipped_quantity
 		FROM orders o
 		JOIN order_items oi ON oi.order_id = o.id
 		JOIN products p ON p.id = oi.product_id
+		LEFT JOIN ink_series ins ON ins.id = oi.ink_series_id
 		LEFT JOIN product_outbound_items poi ON poi.order_item_id = oi.id
 		WHERE o.status IN (0, 1, 2)
 		GROUP BY o.id, o.order_no, o.customer_name, o.order_date, o.status,
-		         oi.id, oi.product_id, p.name, p.spec, p.unit, oi.quantity
+		         oi.id, oi.product_id, p.name, p.spec, p.unit,
+		         oi.ink_series_id, ins.code, ins.name, oi.quantity
 		ORDER BY o.id DESC, oi.id ASC
 	`)
 	if err != nil {
@@ -65,7 +73,8 @@ func ListProductionOrders(w http.ResponseWriter, r *http.Request) {
 		var item productionOrderItemView
 		if err := rows.Scan(
 			&orderID, &orderNo, &customerName, &orderDate, &status,
-			&item.ProductID, &item.ProductName, &item.Spec, &item.Unit,
+			&item.OrderItemID, &item.ProductID, &item.ProductName, &item.Spec, &item.Unit,
+			&item.InkSeriesID, &item.InkSeriesCode, &item.InkSeriesName,
 			&item.Quantity, &item.ShippedQuantity,
 		); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -98,6 +107,20 @@ func ListProductionOrders(w http.ResponseWriter, r *http.Request) {
 	if err := rows.Err(); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if err := rows.Close(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for i := range result {
+		for j := range result[i].Items {
+			bomLines, err := models.GetOrderItemBOMSnapshot(result[i].Items[j].OrderItemID)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			result[i].Items[j].BOM = bomLines
+		}
 	}
 
 	filtered := result[:0]

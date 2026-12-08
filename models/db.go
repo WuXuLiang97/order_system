@@ -61,10 +61,16 @@ func InitDB(dataSourceName string) {
 	if err = EnsureOrderBOMSnapshotTable(); err != nil {
 		log.Fatal(err)
 	}
+	if err = EnsureBOMConfiguration(); err != nil {
+		log.Fatal(err)
+	}
 	if err = EnsureInventoryAccounting(); err != nil {
 		log.Fatal(err)
 	}
 	if err = EnsureStocktakeTables(); err != nil {
+		log.Fatal(err)
+	}
+	if err = EnsureSearchIndexes(); err != nil {
 		log.Fatal(err)
 	}
 	log.Println("Database connected")

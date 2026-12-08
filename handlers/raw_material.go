@@ -70,13 +70,17 @@ func AddRawMaterial(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name     string   `json:"name"`
-		Spec     string   `json:"spec"`
-		Stock    float64  `json:"stock"` // 改为 float64
-		Unit     string   `json:"unit"`
-		MinStock float64  `json:"min_stock"` // 改为 float64
-		Price    float64  `json:"price"`
-		Images   []string `json:"images"`
+		Name             string   `json:"name"`
+		Spec             string   `json:"spec"`
+		MaterialCategory string   `json:"material_category"`
+		ColorCode        string   `json:"color_code"`
+		ColorName        string   `json:"color_name"`
+		ColorSlot        int      `json:"color_slot"`
+		Stock            float64  `json:"stock"`
+		Unit             string   `json:"unit"`
+		MinStock         float64  `json:"min_stock"`
+		Price            float64  `json:"price"`
+		Images           []string `json:"images"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -99,7 +103,7 @@ func AddRawMaterial(w http.ResponseWriter, r *http.Request) {
 		req.Price = 0
 	}
 
-	id, err := models.AddRawMaterialWithImages(req.Name, req.Spec, req.Unit, req.Stock, req.MinStock, req.Price, req.Images)
+	id, err := models.AddRawMaterialConfigured(req.Name, req.Spec, req.Unit, req.Stock, req.MinStock, req.Price, req.MaterialCategory, req.ColorCode, req.ColorName, req.ColorSlot, req.Images)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -121,13 +125,17 @@ func UpdateRawMaterial(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		ID       int      `json:"id"`
-		Name     string   `json:"name"`
-		Spec     string   `json:"spec"`
-		Unit     string   `json:"unit"`
-		MinStock float64  `json:"min_stock"` // 改为 float64
-		Price    float64  `json:"price"`
-		Images   []string `json:"images"`
+		ID               int      `json:"id"`
+		Name             string   `json:"name"`
+		Spec             *string  `json:"spec"`
+		MaterialCategory string   `json:"material_category"`
+		ColorCode        string   `json:"color_code"`
+		ColorName        string   `json:"color_name"`
+		ColorSlot        int      `json:"color_slot"`
+		Unit             string   `json:"unit"`
+		MinStock         float64  `json:"min_stock"`
+		Price            float64  `json:"price"`
+		Images           []string `json:"images"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -150,7 +158,18 @@ func UpdateRawMaterial(w http.ResponseWriter, r *http.Request) {
 		req.Price = 0
 	}
 
-	err := models.UpdateRawMaterialWithImages(req.ID, req.Name, req.Spec, req.Unit, 0, req.MinStock, req.Price, req.Images)
+	spec := ""
+	if req.Spec != nil {
+		spec = strings.TrimSpace(*req.Spec)
+	} else {
+		current, err := models.GetRawMaterialByID(req.ID)
+		if err != nil {
+			http.Error(w, "原材料不存在", http.StatusNotFound)
+			return
+		}
+		spec = current.Spec
+	}
+	err := models.UpdateRawMaterialConfigured(req.ID, req.Name, spec, req.Unit, req.MinStock, req.Price, req.MaterialCategory, req.ColorCode, req.ColorName, req.ColorSlot, req.Images)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

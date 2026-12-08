@@ -272,6 +272,7 @@
                 <tr>
                     <th style="width:6%;">序号</th>
                     <th style="width:24%;" class="text-left">产品名称</th>
+                    <th style="width:12%;">墨水系列</th>
                     <th style="width:14%;" class="text-left">规格型号</th>
                     <th style="width:10%;">单位</th>
                     <th style="width:12%;">单价</th>
@@ -284,6 +285,7 @@
                 <tr>
                     <td>{{add $index 1}}</td>
                     <td class="text-left">{{$item.ProductName}}</td>
+                    <td class="text-left">{{$item.InkSeriesName}}</td>
                     <td class="text-left">{{$item.Spec}}</td>
                     <td>{{$item.Unit}}</td>
                     <td>{{money $.Order.Currency $item.Price}}</td>

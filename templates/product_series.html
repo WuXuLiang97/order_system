@@ -1,0 +1,308 @@
+{{define "content"}}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h4 class="mb-1"><i class="bi bi-diagram-3"></i> 产品系列</h4>
+        <div class="text-muted small">一个系列设置 4 色或 6 色，系统自动生成颜色产品。公共 BOM 只维护一次。</div>
+    </div>
+    <button class="btn btn-primary" onclick="openSeriesModal()"><i class="bi bi-plus-circle"></i> 新建产品系列</button>
+</div>
+<div class="card shadow-sm"><div class="card-body"><div class="table-responsive">
+<table class="table table-hover align-middle mb-0">
+<thead><tr><th>系列编码</th><th>系列名称</th><th>颜色数</th><th>默认墨水系列</th><th>状态</th><th class="text-end">操作</th></tr></thead>
+<tbody id="seriesTableBody"><tr><td colspan="6" class="text-center text-muted">加载中...</td></tr></tbody>
+</table>
+</div></div></div>
+
+<div class="modal fade" id="seriesModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+<div class="modal-header"><h5 class="modal-title" id="seriesModalTitle">新建产品系列</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+<div class="modal-body">
+<input type="hidden" id="seriesEditID" value="0">
+<div class="row g-3">
+<div class="col-md-3"><label class="form-label">系列编码 <span class="text-danger">*</span></label><input class="form-control" id="seriesCode" placeholder="如 056"></div>
+<div class="col-md-4"><label class="form-label">系列名称</label><input class="form-control" id="seriesName" placeholder="如 056 系列"></div>
+<div class="col-md-2"><label class="form-label">颜色数量</label><select class="form-select" id="seriesColorCount" onchange="renderSeriesColorRows(this.value)"><option value="4">4 色</option><option value="6">6 色</option></select></div>
+<div class="col-md-3"><label class="form-label">默认墨水系列</label><select class="form-select" id="seriesDefaultInk"></select></div>
+<div class="col-md-2"><label class="form-label">单位</label><input class="form-control" id="seriesUnit" value="个"></div>
+<div class="col-md-3"><label class="form-label">包装</label><input class="form-control" id="seriesPackaging"></div>
+<div class="col-md-2"><label class="form-label">销售单价</label><input type="number" class="form-control" id="seriesPrice" min="0" step="0.01" value="0"></div>
+<div class="col-md-2"><label class="form-label">状态</label><select class="form-select" id="seriesStatus"><option value="1">启用</option><option value="0">停用</option></select></div>
+<div class="col-md-5"><label class="form-label">允许使用的墨水系列</label><select class="form-select" id="seriesAllowedInk" multiple size="4"></select><div class="form-text">可按住 Ctrl/Command 多选；默认墨水系列会自动包含。</div></div>
+</div>
+<hr><h6>颜色槽位</h6>
+<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>槽位</th><th>颜色代码</th><th>颜色名称</th><th>默认单件墨水用量</th></tr></thead><tbody id="seriesColorRows"></tbody></table></div>
+</div>
+<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" id="seriesSaveButton" onclick="saveSeries()">创建并生成颜色产品</button></div>
+</div></div></div>
+
+<div class="modal fade" id="seriesBomModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+<div class="modal-header"><div><h5 class="modal-title">产品系列公共 BOM</h5><div class="small text-muted" id="seriesBomSubtitle"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+<div class="modal-body">
+<div class="alert alert-info py-2 small">这里维护包装、瓶身、助剂等公共材料。颜色墨水由“墨水系列颜色映射”在订单解析时自动带入。</div>
+<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>原材料</th><th style="width:180px;">单件用量</th><th style="width:70px;"></th></tr></thead><tbody id="seriesBomRows"></tbody></table></div>
+<button class="btn btn-outline-secondary btn-sm" onclick="addSeriesBomRow()"><i class="bi bi-plus"></i> 添加材料</button>
+</div>
+<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" onclick="saveSeriesBOM()">保存公共 BOM</button></div>
+</div></div></div>
+<div class="modal fade" id="seriesVersionModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+<div class="modal-header"><div><h5 class="modal-title">产品系列 BOM 版本历史</h5><div class="small text-muted" id="seriesVersionSubtitle"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+<div class="modal-body"><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>版本</th><th>类型</th><th>原因</th><th>时间</th><th class="text-end">操作</th></tr></thead><tbody id="seriesVersionRows"></tbody></table></div></div>
+</div></div></div>
+<div class="modal fade" id="seriesBindModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+<div class="modal-header"><div><h5 class="modal-title">绑定已有产品</h5><div class="small text-muted" id="seriesBindSubtitle"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+<div class="modal-body">
+<div class="alert alert-info py-2 small">已属于其他产品系列的产品不会显示。绑定只修改产品归属和颜色属性，不修改库存和历史订单。</div>
+<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>颜色</th><th>已有产品（输入名称、规格或颜色索引）</th></tr></thead><tbody id="seriesBindRows"></tbody></table></div>
+<datalist id="seriesProductAutocompleteOptions"></datalist>
+</div>
+<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" onclick="saveBindProducts()">保存绑定</button></div>
+</div></div></div>
+{{end}}
+
+{{define "scripts"}}
+<script>
+var seriesList = [];
+var inkSeriesList = [];
+var seriesMaterials = [];
+var currentSeriesID = 0;
+var bindSeriesID = 0;
+var bindProductAutocomplete = null;
+var bindAvailableProducts = [];
+var editingSeriesID = 0;
+var seriesColorDefaults = [
+    {code:'BK', name:'黑色', slot:1},
+    {code:'C', name:'青色', slot:2},
+    {code:'M', name:'品红', slot:3},
+    {code:'Y', name:'黄色', slot:4},
+    {code:'LC', name:'浅青', slot:5},
+    {code:'LM', name:'浅品红', slot:6}
+];
+function seriesEscape(value) {
+    return String(value == null ? '' : value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function materialOptions(selectedID) {
+    var html = '<option value="0">选择原材料</option>';
+    seriesMaterials.forEach(function(m) {
+        var label = (m.name || '') + (m.spec ? ' / ' + m.spec : '') + (m.material_category === 'ink' ? ' [墨水]' : '');
+        html += '<option value="' + m.id + '"' + (Number(selectedID) === Number(m.id) ? ' selected' : '') + '>' + seriesEscape(label) + '</option>';
+    });
+    return html;
+}
+function loadSeriesData() {
+    $.ajax({url:'/api/product-series', method:'GET', success:function(data){ seriesList = data || []; renderSeriesTable(); }, error:function(xhr){ $('#seriesTableBody').html('<tr><td colspan="6" class="text-danger">加载失败：' + seriesEscape(xhr.responseText) + '</td></tr>'); }});
+}
+function loadInkSeriesData(callback) {
+    $.ajax({url:'/api/ink-series', method:'GET', success:function(data){
+        inkSeriesList = data || [];
+        var def = $('#seriesDefaultInk').empty().append('<option value="0">不设置</option>');
+        var allow = $('#seriesAllowedInk').empty();
+        inkSeriesList.forEach(function(s){ var label = (s.code || '') + (s.name ? ' - ' + s.name : ''); def.append('<option value="' + s.id + '">' + seriesEscape(label) + '</option>'); allow.append('<option value="' + s.id + '">' + seriesEscape(label) + '</option>'); });
+        if(callback) callback();
+    }});
+}
+function loadSeriesMaterials(callback) {
+    $.ajax({url:'/api/raw-materials', method:'GET', success:function(data){ seriesMaterials = data || []; if(callback) callback(); }});
+}
+function renderSeriesTable() {
+    var tbody = $('#seriesTableBody').empty();
+    if (!seriesList.length) { tbody.html('<tr><td colspan="6" class="text-center text-muted">暂无产品系列</td></tr>'); return; }
+    seriesList.forEach(function(s) {
+        var statusButton = Number(s.status) === 1
+            ? '<button class="btn btn-sm btn-outline-warning me-1" onclick="setSeriesStatus(' + s.id + ',0)">停用</button>'
+            : '<button class="btn btn-sm btn-outline-success me-1" onclick="setSeriesStatus(' + s.id + ',1)">启用</button>';
+        tbody.append('<tr><td><strong>' + seriesEscape(s.code) + '</strong></td><td>' + seriesEscape(s.name || '-') + '</td><td>' + s.color_count + ' 色</td><td>' + seriesEscape(s.default_ink_series || '未设置') + '</td><td>' + (Number(s.status) === 1 ? '<span class="badge bg-success">启用</span>' : '<span class="badge bg-secondary">停用</span>') + '</td><td class="text-end"><button class="btn btn-sm btn-outline-primary me-1" onclick="openSeriesEdit(' + s.id + ')">编辑</button><button class="btn btn-sm btn-outline-info me-1" onclick="openBindProducts(' + s.id + ', \'' + seriesEscape(s.code) + '\')">绑定产品</button><button class="btn btn-sm btn-outline-secondary me-1" onclick="openSeriesBOM(' + s.id + ', \'' + seriesEscape(s.code) + '\')">公共 BOM</button>' + statusButton + '<button class="btn btn-sm btn-outline-secondary me-1" onclick="openSeriesVersions(' + s.id + ', \'' + seriesEscape(s.code) + '\')">版本</button><button class="btn btn-sm btn-outline-danger" onclick="deleteSeries(' + s.id + ')">删除</button></td></tr>');
+    });
+}
+function renderSeriesColorRows(count, items) {
+    count = parseInt(count, 10) || 4;
+    items = Array.isArray(items) ? items : [];
+    var tbody = $('#seriesColorRows').empty();
+    for (var i = 0; i < count; i++) {
+        var def = items[i] || seriesColorDefaults[i] || {code:'', name:'', slot:i+1};
+        var colorID = def.id || 0;
+        var code = def.color_code || def.code || '';
+        var name = def.color_name || def.name || '';
+        tbody.append('<tr><td>' + (i+1) + '<input type="hidden" class="series-color-id" value="' + colorID + '"></td><td><input class="form-control form-control-sm series-color-code" value="' + seriesEscape(code) + '"></td><td><input class="form-control form-control-sm series-color-name" value="' + seriesEscape(name) + '"></td><td><input type="number" class="form-control form-control-sm series-color-qty" min="0" step="0.000001" value="' + seriesEscape(def.default_quantity || 1) + '"></td></tr>');
+    }
+}
+function openSeriesModal() {
+    editingSeriesID = 0;
+    $('#seriesModalTitle').text('新建产品系列');
+    $('#seriesSaveButton').text('创建并生成颜色产品');
+    $('#seriesCode,#seriesName').val('');
+    $('#seriesColorCount').val('4').prop('disabled', false);
+    $('#seriesDefaultInk').val('0');
+    $('#seriesAllowedInk').val([]);
+    $('#seriesUnit').val('个');
+    $('#seriesPackaging').val('');
+    $('#seriesPrice').val('0');
+    $('#seriesStatus').val('1');
+    renderSeriesColorRows(4);
+    $('#seriesModal').modal('show');
+}
+function openSeriesEdit(id) {
+    loadInkSeriesData(function() {
+        $.ajax({url:'/api/product-series/get?id=' + encodeURIComponent(id), method:'GET', success:function(data){
+            editingSeriesID = data.id;
+            $('#seriesModalTitle').text('编辑产品系列 ' + (data.code || ''));
+            $('#seriesSaveButton').text('保存修改');
+            $('#seriesCode').val(data.code || '');
+            $('#seriesName').val(data.name || '');
+            $('#seriesColorCount').val(String(data.color_count || 4)).prop('disabled', true);
+            $('#seriesDefaultInk').val(String(data.default_ink_series_id || 0));
+            var allowed = (data.allowed_ink_series || []).map(function(s){ return String(s.id); });
+            $('#seriesAllowedInk').val(allowed);
+            $('#seriesStatus').val(String(data.status == null ? 1 : data.status));
+            renderSeriesColorRows(data.color_count || 4, data.colors || []);
+            $('#seriesModal').modal('show');
+        }, error:function(xhr){ alert('加载失败：' + xhr.responseText); }});
+    });
+}
+function saveSeries() {
+    var code = ($('#seriesCode').val() || '').trim();
+    if (!code) { alert('请输入系列编码'); return; }
+    var colors = [];
+    $('#seriesColorRows tr').each(function(i) {
+        colors.push({
+            id: parseInt($(this).find('.series-color-id').val(), 10) || 0,
+            color_code:($(this).find('.series-color-code').val() || '').trim(),
+            color_name:($(this).find('.series-color-name').val() || '').trim(),
+            slot_no:i+1,
+            default_quantity:parseFloat($(this).find('.series-color-qty').val())||0
+        });
+    });
+    var allowed = ($('#seriesAllowedInk').val() || []).map(function(v){ return parseInt(v,10) || 0; }).filter(Boolean);
+    var payload = {
+        code:code, name:($('#seriesName').val()||'').trim(),
+        color_count:parseInt($('#seriesColorCount').val(),10)||colors.length,
+        default_ink_series_id:parseInt($('#seriesDefaultInk').val(),10)||0,
+        status:parseInt($('#seriesStatus').val(),10),
+        allowed_ink_series_ids:allowed,
+        colors:colors, unit:($('#seriesUnit').val()||'').trim(), packaging:($('#seriesPackaging').val()||'').trim(),
+        price:parseFloat($('#seriesPrice').val())||0
+    };
+    var url = '/api/product-series/create';
+    if (editingSeriesID > 0) { payload.id = editingSeriesID; url = '/api/product-series/update'; }
+    $.ajax({url:url, method:'POST', contentType:'application/json', data:JSON.stringify(payload), success:function(res){
+        alert(editingSeriesID > 0 ? '产品系列已更新' : ('创建成功，已生成 ' + (res.product_ids || []).length + ' 个颜色产品'));
+        $('#seriesModal').modal('hide');
+        loadSeriesData();
+    }, error:function(xhr){ alert((editingSeriesID > 0 ? '更新失败：' : '创建失败：') + xhr.responseText); }});
+}
+function setSeriesStatus(id, status) {
+    if (!confirm(status === 0 ? '停用后该产品系列不能用于新订单，是否继续？' : '确定启用该产品系列吗？')) return;
+    $.ajax({url:'/api/product-series/status', method:'POST', contentType:'application/json', data:JSON.stringify({id:id,status:status}), success:function(){ loadSeriesData(); }, error:function(xhr){ alert('操作失败：' + xhr.responseText); }});
+}
+function deleteSeries(id) {
+    if (!confirm('仅未使用的产品系列允许删除。删除后无法恢复，是否继续？')) return;
+    $.ajax({url:'/api/product-series/delete', method:'POST', contentType:'application/json', data:JSON.stringify({id:id}), success:function(){ alert('产品系列已删除'); loadSeriesData(); }, error:function(xhr){ alert('删除失败：' + xhr.responseText); }});
+}
+function openSeriesBOM(id, code) {
+    currentSeriesID = id;
+    $('#seriesBomSubtitle').text('系列 ' + code);
+    loadSeriesMaterials(function() {
+        $.ajax({url:'/api/product-series/bom-items?id=' + encodeURIComponent(id), method:'GET', success:function(lines){ renderSeriesBomRows(lines || []); $('#seriesBomModal').modal('show'); }, error:function(xhr){ alert('加载失败：' + xhr.responseText); }});
+    });
+}
+function renderSeriesBomRows(lines) {
+    $('#seriesBomRows').empty();
+    (lines || []).forEach(addSeriesBomRow);
+    if (!(lines || []).length) addSeriesBomRow();
+}
+function addSeriesBomRow(item) {
+    item = item || {};
+    $('#seriesBomRows').append('<tr><td><select class="form-select form-select-sm series-bom-material">' + materialOptions(item.raw_material_id) + '</select></td><td><input type="number" class="form-control form-control-sm series-bom-qty" min="0" step="0.000001" value="' + seriesEscape(item.quantity || '') + '"></td><td class="text-end"><button class="btn btn-link btn-sm text-danger p-0" onclick="$(this).closest(\'tr\').remove()"><i class="bi bi-trash"></i></button></td></tr>');
+}
+function saveSeriesBOM() {
+    var items = [];
+    $('#seriesBomRows tr').each(function(){ var rawID = parseInt($(this).find('.series-bom-material').val(),10)||0; var qty = parseFloat($(this).find('.series-bom-qty').val())||0; if(rawID>0 && qty>0) items.push({raw_material_id:rawID, quantity:qty, component_role:'common'}); });
+    if (!items.length) { alert('至少填写一行有效材料'); return; }
+    $.ajax({url:'/api/product-series/bom', method:'POST', contentType:'application/json', data:JSON.stringify({product_series_id:currentSeriesID, items:items}), success:function(){ alert('公共 BOM 已保存'); $('#seriesBomModal').modal('hide'); }, error:function(xhr){ alert('保存失败：' + xhr.responseText); }});
+}
+function openSeriesVersions(id, code) {
+    $('#seriesVersionSubtitle').text('系列 ' + code);
+    $.ajax({url:'/api/product-series/versions?product_series_id=' + encodeURIComponent(id), method:'GET', success:function(data){
+        var tbody = $('#seriesVersionRows').empty();
+        if (!data || !data.length) { tbody.html('<tr><td colspan="5" class="text-center text-muted">暂无版本记录</td></tr>'); }
+        (data || []).forEach(function(v){
+            tbody.append('<tr><td>V' + v.version_no + '</td><td>' + seriesEscape(v.change_type || '-') + '</td><td>' + seriesEscape(v.reason || '-') + '</td><td>' + seriesEscape(String(v.created_at || '').slice(0,19).replace('T',' ')) + '</td><td class="text-end"><button class="btn btn-sm btn-outline-warning" onclick="rollbackSeriesVersion(' + v.id + ',' + v.version_no + ')">回滚到此版本</button></td></tr>');
+        });
+        $('#seriesVersionModal').modal('show');
+    }, error:function(xhr){ alert('加载版本失败：' + xhr.responseText); }});
+}
+function rollbackSeriesVersion(versionID, versionNo) {
+    var reason = prompt('请输入回滚原因（回滚到 V' + versionNo + '）', '回滚到 V' + versionNo);
+    if (!reason) return;
+    $.ajax({url:'/api/product-series/rollback', method:'POST', contentType:'application/json', data:JSON.stringify({version_id:versionID, reason:reason}), success:function(){ alert('已回滚并生成新的版本记录'); $('#seriesVersionModal').modal('hide'); loadSeriesData(); }, error:function(xhr){ alert('回滚失败：' + xhr.responseText); }});
+}
+function bindProductDisplay(product) {
+    var parts = [];
+    if (product.spec) parts.push('规格：' + product.spec);
+    if (product.product_series_code) parts.push('系列：' + product.product_series_code);
+    if (product.color_name || product.color_code) parts.push('颜色：' + (product.color_name || product.color_code));
+    if (product.unit) parts.push('单位：' + product.unit);
+    return (product.name || '') + (parts.length ? '（' + parts.join('，') + '）' : '');
+}
+
+function initBindProductAutocomplete() {
+    if (bindProductAutocomplete) return;
+    bindProductAutocomplete = AutoComplete.create({
+        name: 'series_bind_product',
+        inputSelector: '.bind-product-input',
+        hiddenSelector: '.bind-product-id',
+        datalistSelector: '#seriesProductAutocompleteOptions',
+        getId: function (product) { return product.id; },
+        getDisplay: bindProductDisplay,
+        getAliases: function (product) {
+            return [product.name, product.spec, product.color_code, product.color_name, product.product_series_code, bindProductDisplay(product)];
+        },
+        sortItems: function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'); },
+        onSelect: function (product, input) {
+            input.closest('tr').find('.bind-product-id').val(product.id);
+        },
+        onClear: function (_, input) {
+            input.closest('tr').find('.bind-product-id').val(0);
+        }
+    });
+}
+function openBindProducts(id, code) {
+    bindSeriesID = id;
+    $('#seriesBindSubtitle').text('系列 ' + code);
+    initBindProductAutocomplete();
+    $.ajax({url:'/api/product-series/get?id=' + encodeURIComponent(id), method:'GET', success:function(series){
+        $.ajax({url:'/api/products', method:'GET', success:function(products){
+            bindAvailableProducts = (products || []).filter(function(p){ return Number(p.product_series_id || 0) === 0 || Number(p.product_series_id) === Number(id); });
+            bindProductAutocomplete.setItems(bindAvailableProducts);
+            var tbody = $('#seriesBindRows').empty();
+            (series.colors || []).forEach(function(color){
+                var existing = bindAvailableProducts.find(function(p){ return Number(p.product_series_id) === Number(id) && p.color_code === color.color_code; });
+                var display = existing ? bindProductDisplay(existing) : '';
+                tbody.append('<tr><td><strong>' + seriesEscape(color.color_name || color.color_code) + '</strong><div class="small text-muted">' + seriesEscape(color.color_code) + '</div></td><td><input type="text" class="form-control form-control-sm bind-product-input" list="seriesProductAutocompleteOptions" value="' + seriesEscape(display) + '" placeholder="输入产品名称、规格或颜色索引" autocomplete="off" data-color-code="' + seriesEscape(color.color_code) + '"><input type="hidden" class="bind-product-id" value="' + (existing ? existing.id : 0) + '"></td></tr>');
+            });
+            $('#seriesBindModal').modal('show');
+        }});
+    }, error:function(xhr){ alert('加载产品系列失败：' + xhr.responseText); }});
+}
+function saveBindProducts() {
+    var mappings = [];
+    var selected = {};
+    var duplicate = false;
+    var unresolved = false;
+    $('#seriesBindRows .bind-product-input').each(function(){
+        var input = $(this);
+        var text = String(input.val() || '').trim();
+        if (bindProductAutocomplete) bindProductAutocomplete.resolveInput(input);
+        var productID = parseInt(input.closest('tr').find('.bind-product-id').val(), 10) || 0;
+        if (text && !productID) unresolved = true;
+        if (!productID) return;
+        if (selected[productID]) duplicate = true;
+        selected[productID] = true;
+        mappings.push({product_id:productID, color_code:input.attr('data-color-code')});
+    });
+    if (unresolved) { alert('存在无法匹配的产品，请从联想列表中选择'); return; }
+    if (duplicate) { alert('同一个产品不能被绑定到多个颜色'); return; }
+    if (!mappings.length) { alert('请至少选择一个已有产品'); return; }
+    $.ajax({url:'/api/product-series/bind-products', method:'POST', contentType:'application/json', data:JSON.stringify({product_series_id:bindSeriesID, mappings:mappings, reason:'页面绑定已有产品'}), success:function(){ alert('产品绑定成功'); $('#seriesBindModal').modal('hide'); loadSeriesData(); }, error:function(xhr){ alert('绑定失败：' + xhr.responseText); }});
+}
+$(document).ready(function(){ loadSeriesData(); loadInkSeriesData(); });
+</script>
+{{end}}

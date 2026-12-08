@@ -38,3 +38,36 @@ func TestNormalizeProductionItemsRejectsInvalidRows(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeProductionItemsKeepsOrderItemsSeparate(t *testing.T) {
+	merged, err := normalizeProductionItems([]productionItemRequest{
+		{ProductID: 11, OrderItemID: 100, InkSeriesID: 1, Quantity: 2, BOM: []productionBOMRequest{{RawMaterialID: 7, ActualQuantity: 0.2}}},
+		{ProductID: 11, OrderItemID: 101, InkSeriesID: 2, Quantity: 3, BOM: []productionBOMRequest{{RawMaterialID: 8, ActualQuantity: 0.3}}},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(merged) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(merged))
+	}
+	if merged[0].OrderItemID != 100 || merged[1].OrderItemID != 101 {
+		t.Fatalf("order item rows were merged incorrectly: %#v", merged)
+	}
+}
+
+func TestMergeProductionBOM(t *testing.T) {
+	got := mergeProductionBOM(
+		[]productionBOMRequest{{RawMaterialID: 7, ActualQuantity: 0.2}, {RawMaterialID: 8, ActualQuantity: 0.1}},
+		[]productionBOMRequest{{RawMaterialID: 7, ActualQuantity: 0.3}},
+	)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 lines, got %#v", got)
+	}
+	byID := map[int]float64{}
+	for _, item := range got {
+		byID[item.RawMaterialID] = item.ActualQuantity
+	}
+	if byID[7] < 0.499 || byID[7] > 0.501 {
+		t.Fatalf("unexpected merged quantity: %#v", byID)
+	}
+}

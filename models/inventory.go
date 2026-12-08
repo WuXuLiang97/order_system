@@ -596,78 +596,16 @@ func loadLegacyShortages(itemType string) (map[int]float64, error) {
 
 // GetPurchaseDemand 按“实际库存-占用库存”计算原材料净需求和建议采购量。
 func GetPurchaseDemand() ([]PurchaseDemandItem, error) {
-	productionNeed := make(map[int]float64)
-	legacyProductShortages, err := loadLegacyShortages(InventoryItemProduct)
+	rawDemand, err := RawDemandFromOpenOrderBOM()
 	if err != nil {
 		return nil, err
 	}
-	productRows, err := DB.Query(`
-		SELECT p.id, p.stock,
-		       COALESCE(r.reserved, 0) AS reserved,
-		       COALESCE(d.demand, 0) AS demand
-		FROM products p
-		LEFT JOIN (
-			SELECT item_id, SUM(quantity - consumed_quantity - released_quantity) AS reserved
-			FROM inventory_reservations
-			WHERE item_type = 'product' AND status = 'active'
-			GROUP BY item_id
-		) r ON r.item_id = p.id
-		LEFT JOIN (
-			SELECT oi.product_id,
-			       SUM(GREATEST(oi.quantity - COALESCE(shipped.shipped_qty, 0), 0)) AS demand
-			FROM order_items oi
-			JOIN orders o ON o.id = oi.order_id
-			LEFT JOIN (
-				SELECT order_item_id, SUM(quantity) AS shipped_qty
-				FROM product_outbound_items
-				WHERE order_item_id > 0
-				GROUP BY order_item_id
-			) shipped ON shipped.order_item_id = oi.id
-			WHERE o.status IN (0, 1, 2)
-			GROUP BY oi.product_id
-		) d ON d.product_id = p.id
-	`)
-	if err != nil {
-		return nil, err
-	}
-	for productRows.Next() {
-		var productID int
-		var stock, reserved, demand float64
-		if err := productRows.Scan(&productID, &stock, &reserved, &demand); err != nil {
-			productRows.Close()
-			return nil, err
-		}
-		available := math.Max(stock-reserved, 0)
-		unreservedDemand := math.Max(demand-reserved, 0)
-		productionNeed[productID] = canonicalQty(math.Max(unreservedDemand-available, 0) + legacyProductShortages[productID])
-	}
-	if err := productRows.Close(); err != nil {
-		return nil, err
-	}
-
-	rawDemand := make(map[int]float64)
 	legacyRawShortages, err := loadLegacyShortages(InventoryItemRawMaterial)
 	if err != nil {
 		return nil, err
 	}
 	for rawID, quantity := range legacyRawShortages {
 		rawDemand[rawID] += quantity
-	}
-	bomRows, err := DB.Query("SELECT product_id, raw_material_id, quantity FROM product_bom")
-	if err != nil {
-		return nil, err
-	}
-	for bomRows.Next() {
-		var productID, rawID int
-		var qty float64
-		if err := bomRows.Scan(&productID, &rawID, &qty); err != nil {
-			bomRows.Close()
-			return nil, err
-		}
-		rawDemand[rawID] += productionNeed[productID] * qty
-	}
-	if err := bomRows.Close(); err != nil {
-		return nil, err
 	}
 
 	inTransitByRawMaterial := make(map[int]float64)

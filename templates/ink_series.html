@@ -1,0 +1,184 @@
+{{define "content"}}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div><h4 class="mb-1"><i class="bi bi-palette"></i> 墨水系列</h4><div class="text-muted small">按供应商系列维护颜色与原材料映射，例如 5001、5002、7900。</div></div>
+    <button class="btn btn-primary" onclick="openInkModal()"><i class="bi bi-plus-circle"></i> 新建墨水系列</button>
+</div>
+<div class="card shadow-sm mb-3"><div class="card-body"><div class="table-responsive">
+<table class="table table-hover align-middle mb-0"><thead><tr><th>系列编码</th><th>系列名称</th><th>供应商</th><th>颜色数</th><th>状态</th><th class="text-end">操作</th></tr></thead><tbody id="inkTableBody"><tr><td colspan="6" class="text-center text-muted">加载中...</td></tr></tbody></table>
+</div></div></div>
+<div class="card shadow-sm"><div class="card-header"><strong>批量替换产品系列的墨水系列</strong></div><div class="card-body">
+<div class="row g-3 align-items-end">
+<div class="col-md-3"><label class="form-label">源墨水系列</label><select class="form-select" id="replaceSource"></select></div>
+<div class="col-md-3"><label class="form-label">目标墨水系列</label><select class="form-select" id="replaceTarget"></select></div>
+<div class="col-md-3"><label class="form-label">产品系列（可选）</label><select class="form-select" id="replaceProductSeries"><option value="0">全部产品系列</option></select></div>
+<div class="col-md-3"><button class="btn btn-warning w-100" onclick="runBatchReplace()">预览并替换</button></div>
+</div></div></div>
+<div class="modal fade" id="inkModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+<div class="modal-header"><h5 class="modal-title" id="inkModalTitle">新建墨水系列</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+<div class="modal-body">
+<div class="row g-3 mb-3">
+<div class="col-md-3"><label class="form-label">系列编码 <span class="text-danger">*</span></label><input class="form-control" id="inkCode" placeholder="如 5001"></div>
+<div class="col-md-4"><label class="form-label">系列名称</label><input class="form-control" id="inkName"></div>
+<div class="col-md-3"><label class="form-label">供应商</label><input class="form-control" id="inkSupplier"></div>
+<div class="col-md-2"><label class="form-label">状态</label><select class="form-select" id="inkStatus"><option value="1">启用</option><option value="0">停用</option></select></div>
+</div>
+<h6>颜色与原材料映射</h6>
+<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>槽位</th><th>颜色代码</th><th>颜色名称</th><th>对应原材料（输入名称、规格或颜色索引）</th><th style="width:64px;"></th></tr></thead><tbody id="inkColorRows"></tbody></table></div>
+<datalist id="inkMaterialAutocompleteOptions"></datalist>
+<button type="button" class="btn btn-outline-secondary btn-sm mt-2" onclick="addInkColorRow()"><i class="bi bi-plus-circle"></i> 添加颜色槽位</button>
+</div>
+<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" onclick="saveInkSeries()">保存</button></div>
+</div></div></div>
+{{end}}
+
+{{define "scripts"}}
+<script>
+var inkSeriesList = [];
+var inkMaterials = [];
+var inkProductSeries = [];
+var editingInkSeriesID = 0;
+var inkMaterialAutocomplete = null;
+var inkDefaults = [
+    {code:'BK', name:'黑色', slot:1}, {code:'C', name:'青色', slot:2},
+    {code:'M', name:'品红', slot:3}, {code:'Y', name:'黄色', slot:4},
+    {code:'LC', name:'浅青', slot:5}, {code:'LM', name:'浅品红', slot:6}
+];
+function inkEscape(value) { return String(value == null ? '' : value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function inkMaterialDisplay(material) {
+    var parts = [];
+    if (material.spec) parts.push('规格：' + material.spec);
+    if (material.color_code) parts.push('颜色：' + material.color_code);
+    if (material.unit) parts.push('单位：' + material.unit);
+    return (material.name || '') + (parts.length ? '（' + parts.join('，') + '）' : '');
+}
+
+function initInkMaterialAutocomplete() {
+    if (inkMaterialAutocomplete) {
+        inkMaterialAutocomplete.setItems(inkMaterials);
+        return;
+    }
+    inkMaterialAutocomplete = AutoComplete.create({
+        name: 'ink_series_material',
+        inputSelector: '.ink-material-input',
+        hiddenSelector: '.ink-raw-material-id',
+        datalistSelector: '#inkMaterialAutocompleteOptions',
+        getId: function (material) { return material.id; },
+        getDisplay: inkMaterialDisplay,
+        getAliases: function (material) {
+            return [material.name, material.spec, material.color_code, material.color_name, inkMaterialDisplay(material)];
+        },
+        sortItems: function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'); },
+        onSelect: function (material, input) {
+            input.closest('tr').find('.ink-raw-material-id').val(material.id);
+        },
+        onClear: function (_, input) {
+            input.closest('tr').find('.ink-raw-material-id').val(0);
+        }
+    });
+}
+
+function hydrateInkMaterialInputs() {
+    $('#inkColorRows tr').each(function () {
+        var row = $(this);
+        var rawID = parseInt(row.find('.ink-raw-material-id').val(), 10) || 0;
+        var material = inkMaterials.find(function (item) { return Number(item.id) === rawID; });
+        if (material) row.find('.ink-material-input').val(inkMaterialDisplay(material));
+    });
+}
+function inkMaterialOptions(selectedID) {
+    var html = '<option value="0">选择原材料</option>';
+    inkMaterials.forEach(function(m){ html += '<option value="' + m.id + '"' + (Number(selectedID) === Number(m.id) ? ' selected' : '') + '>' + inkEscape((m.name || '') + (m.spec ? ' / ' + m.spec : '') + (m.color_code ? ' [' + m.color_code + ']' : '')) + '</option>'; });
+    return html;
+}
+function loadInkPageData() {
+    $.ajax({url:'/api/ink-series', method:'GET', success:function(data){ inkSeriesList = data || []; renderInkTable(); fillReplaceSelects(); }});
+    $.ajax({url:'/api/raw-materials', method:'GET', success:function(data){ inkMaterials = data || []; initInkMaterialAutocomplete(); hydrateInkMaterialInputs(); }});
+    $.ajax({url:'/api/product-series', method:'GET', success:function(data){ inkProductSeries = data || []; var select = $('#replaceProductSeries').html('<option value="0">全部产品系列</option>'); inkProductSeries.forEach(function(s){ select.append('<option value="' + s.id + '">' + inkEscape((s.code || '') + (s.name ? ' - ' + s.name : '')) + '</option>'); }); }});
+}
+function renderInkTable() {
+    var tbody = $('#inkTableBody').empty();
+    if (!inkSeriesList.length) { tbody.html('<tr><td colspan="6" class="text-center text-muted">暂无墨水系列</td></tr>'); return; }
+    inkSeriesList.forEach(function(s){
+        var statusButton = Number(s.status) === 1
+            ? '<button class="btn btn-sm btn-outline-warning me-1" onclick="setInkStatus(' + s.id + ',0)">停用</button>'
+            : '<button class="btn btn-sm btn-outline-success me-1" onclick="setInkStatus(' + s.id + ',1)">启用</button>';
+        tbody.append('<tr><td><strong>' + inkEscape(s.code) + '</strong></td><td>' + inkEscape(s.name || '-') + '</td><td>' + inkEscape(s.supplier || '-') + '</td><td>' + (s.colors ? s.colors.length : '点击查看') + '</td><td>' + (Number(s.status) === 1 ? '<span class="badge bg-success">启用</span>' : '<span class="badge bg-secondary">停用</span>') + '</td><td class="text-end"><button class="btn btn-sm btn-outline-primary me-1" onclick="editInkSeries(' + s.id + ')">编辑颜色与原材料</button>' + statusButton + '<button class="btn btn-sm btn-outline-danger" onclick="deleteInkSeries(' + s.id + ')">删除</button></td></tr>');
+    });
+}
+function fillReplaceSelects() {
+    var source = $('#replaceSource').empty().append('<option value="0">选择源系列</option>');
+    var target = $('#replaceTarget').empty().append('<option value="0">选择目标系列</option>');
+    inkSeriesList.forEach(function(s){ var label = (s.code || '') + (s.name ? ' - ' + s.name : ''); source.append('<option value="' + s.id + '">' + inkEscape(label) + '</option>'); target.append('<option value="' + s.id + '">' + inkEscape(label) + '</option>'); });
+}
+function openInkModal() {
+    editingInkSeriesID = 0;
+    $('#inkModalTitle').text('新建墨水系列');
+    $('#inkCode,#inkName,#inkSupplier').val('');
+    $('#inkStatus').val('1');
+    $('#inkColorRows').empty();
+    inkDefaults.forEach(function(def){ addInkColorRow({color_code:def.code, color_name:def.name, slot_no:def.slot}); });
+    $('#inkModal').modal('show');
+}
+function addInkColorRow(item) {
+    item = item || {};
+    var slotNo = parseInt(item.slot_no, 10) || 0;
+    if (!slotNo) {
+        var maxSlot = 0;
+        $('#inkColorRows tr').each(function () { maxSlot = Math.max(maxSlot, parseInt($(this).attr('data-slot'), 10) || 0); });
+        slotNo = maxSlot + 1;
+    }
+    var rawID = parseInt(item.raw_material_id, 10) || 0;
+    var material = inkMaterials.find(function (m) { return Number(m.id) === rawID; });
+    var display = material ? inkMaterialDisplay(material) : '';
+    $('#inkColorRows').append('<tr data-slot="' + slotNo + '"><td class="ink-color-slot">' + slotNo + '</td><td><input class="form-control form-control-sm ink-color-code" value="' + inkEscape(item.color_code || '') + '"></td><td><input class="form-control form-control-sm ink-color-name" value="' + inkEscape(item.color_name || '') + '"></td><td><input type="text" class="form-control form-control-sm ink-material-input" list="inkMaterialAutocompleteOptions" value="' + inkEscape(display) + '" placeholder="输入原材料名称、规格或颜色索引" autocomplete="off"><input type="hidden" class="ink-raw-material-id" value="' + rawID + '"></td><td class="text-end"><button type="button" class="btn btn-link btn-sm text-danger p-0" onclick="$(this).closest(\'tr\').remove()"><i class="bi bi-trash"></i></button></td></tr>');
+}
+function editInkSeries(id) {
+    $.ajax({url:'/api/ink-series/get?id=' + encodeURIComponent(id), method:'GET', success:function(data){
+        editingInkSeriesID = data.id;
+        $('#inkModalTitle').text('编辑墨水系列 ' + (data.code || ''));
+        $('#inkCode').val(data.code || ''); $('#inkName').val(data.name || ''); $('#inkSupplier').val(data.supplier || ''); $('#inkStatus').val(String(data.status == null ? 1 : data.status));
+        $('#inkColorRows').empty();
+        (data.colors || []).forEach(addInkColorRow);
+        if (!(data.colors || []).length) inkDefaults.forEach(function(def){ addInkColorRow({color_code:def.code, color_name:def.name, slot_no:def.slot}); });
+        hydrateInkMaterialInputs();
+        $('#inkModal').modal('show');
+    }});
+}
+function collectInkColors() {
+    var colors = [];
+    $('#inkColorRows tr').each(function(i){
+        var code = ($(this).find('.ink-color-code').val() || '').trim();
+        var rawID = parseInt($(this).find('.ink-raw-material-id').val(), 10) || 0;
+        if (!code) return;
+        colors.push({color_code:code, color_name:($(this).find('.ink-color-name').val() || '').trim(), slot_no:parseInt($(this).attr('data-slot'), 10) || i+1, raw_material_id:rawID});
+    });
+    return colors;
+}
+function saveInkSeries() {
+    var code = ($('#inkCode').val() || '').trim();
+    if (!code) { alert('请输入墨水系列编码'); return; }
+    var colors = collectInkColors().filter(function(c){ return c.color_code; });
+    if (!colors.length) { alert('请至少保留一个颜色槽位'); return; }
+    if (!colors.some(function(c){ return c.raw_material_id > 0; })) { alert('请至少为一个颜色槽位绑定原材料'); return; }
+    var payload = {code:code, name:($('#inkName').val()||'').trim(), supplier:($('#inkSupplier').val()||'').trim(), status:parseInt($('#inkStatus').val(),10), colors:colors};
+    var url = editingInkSeriesID > 0 ? '/api/ink-series/update' : '/api/ink-series/create';
+    if (editingInkSeriesID > 0) payload.id = editingInkSeriesID;
+    $.ajax({url:url, method:'POST', contentType:'application/json', data:JSON.stringify(payload), success:function(){ alert('保存成功'); $('#inkModal').modal('hide'); loadInkPageData(); }, error:function(xhr){ alert('保存失败：' + xhr.responseText); }});
+}
+function setInkStatus(id, status) {
+    if (!confirm(status === 0 ? '停用后该墨水系列不能用于新订单，是否继续？' : '确定启用该墨水系列吗？')) return;
+    $.ajax({url:'/api/ink-series/status', method:'POST', contentType:'application/json', data:JSON.stringify({id:id,status:status}), success:function(){ loadInkPageData(); }, error:function(xhr){ alert('操作失败：' + xhr.responseText); }});
+}
+function deleteInkSeries(id) {
+    if (!confirm('仅未被产品系列或订单引用的墨水系列允许删除。删除后无法恢复，是否继续？')) return;
+    $.ajax({url:'/api/ink-series/delete', method:'POST', contentType:'application/json', data:JSON.stringify({id:id}), success:function(){ alert('墨水系列已删除'); loadInkPageData(); }, error:function(xhr){ alert('删除失败：' + xhr.responseText); }});
+}
+function runBatchReplace() {
+    var source = parseInt($('#replaceSource').val(),10)||0; var target = parseInt($('#replaceTarget').val(),10)||0;
+    if (!source || !target || source === target) { alert('请选择不同的源墨水系列和目标墨水系列'); return; }
+    if (!confirm('批量替换只影响产品系列的默认墨水映射，不修改历史订单 BOM 快照。是否继续？')) return;
+    $.ajax({url:'/api/ink-series/batch-replace', method:'POST', contentType:'application/json', data:JSON.stringify({source_ink_series_id:source, target_ink_series_id:target, product_series_id:parseInt($('#replaceProductSeries').val(),10)||0, scope:'product_series', reason:'页面批量替换'}), success:function(res){ alert('已完成，影响产品系列 ' + (res.affected_count || 0) + ' 个'); loadInkPageData(); }, error:function(xhr){ alert('替换失败：' + xhr.responseText); }});
+}
+$(document).ready(function(){ initInkMaterialAutocomplete(); loadInkPageData(); });
+</script>
+{{end}}

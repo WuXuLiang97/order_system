@@ -9,18 +9,22 @@ import (
 )
 
 type RawMaterial struct {
-	ID             int       `json:"id"`
-	Name           string    `json:"name"`
-	Spec           string    `json:"spec"`
-	Stock          float64   `json:"stock"`
-	ReservedStock  float64   `json:"reserved_stock"`
-	AvailableStock float64   `json:"available_stock"`
-	Unit           string    `json:"unit"`
-	MinStock       float64   `json:"min_stock"`
-	Price          float64   `json:"price"`
-	AvgCost        float64   `json:"avg_cost"`
-	Images         []string  `json:"images"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID               int       `json:"id"`
+	Name             string    `json:"name"`
+	Spec             string    `json:"spec"`
+	MaterialCategory string    `json:"material_category"`
+	ColorCode        string    `json:"color_code"`
+	ColorName        string    `json:"color_name"`
+	ColorSlot        int       `json:"color_slot"`
+	Stock            float64   `json:"stock"`
+	ReservedStock    float64   `json:"reserved_stock"`
+	AvailableStock   float64   `json:"available_stock"`
+	Unit             string    `json:"unit"`
+	MinStock         float64   `json:"min_stock"`
+	Price            float64   `json:"price"`
+	AvgCost          float64   `json:"avg_cost"`
+	Images           []string  `json:"images"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 func encodeRawMaterialImages(images []string) (string, error) {
@@ -49,7 +53,7 @@ func parseRawMaterialImages(raw string) []string {
 }
 
 const rawMaterialSelect = `
-	SELECT rm.id, rm.name, rm.spec, rm.stock,
+	SELECT rm.id, rm.name, rm.spec, rm.material_category, rm.color_code, rm.color_name, rm.color_slot, rm.stock,
 	       COALESCE(r.reserved, 0) AS reserved_stock,
 	       rm.stock - COALESCE(r.reserved, 0) AS available_stock,
 	       rm.unit, rm.min_stock, rm.price, rm.avg_cost,
@@ -67,7 +71,7 @@ func scanRawMaterial(scanner interface {
 }) (*RawMaterial, error) {
 	var m RawMaterial
 	var imagesRaw string
-	err := scanner.Scan(&m.ID, &m.Name, &m.Spec, &m.Stock, &m.ReservedStock, &m.AvailableStock,
+	err := scanner.Scan(&m.ID, &m.Name, &m.Spec, &m.MaterialCategory, &m.ColorCode, &m.ColorName, &m.ColorSlot, &m.Stock, &m.ReservedStock, &m.AvailableStock,
 		&m.Unit, &m.MinStock, &m.Price, &m.AvgCost, &imagesRaw, &m.CreatedAt)
 	if err != nil {
 		return nil, err
@@ -118,6 +122,18 @@ func AddRawMaterial(name, spec, unit string, stock float64, minStock float64, pr
 
 // 添加原材料。初始库存写入期初流水。
 func AddRawMaterialWithImages(name, spec, unit string, stock float64, minStock float64, price float64, images []string) (int64, error) {
+	return AddRawMaterialConfigured(name, spec, unit, stock, minStock, price, MaterialCategoryOther, "", "", 0, images)
+}
+
+// AddRawMaterialConfigured 保存原材料的分类、颜色属性和图鉴。
+func AddRawMaterialConfigured(name, spec, unit string, stock float64, minStock float64, price float64, category, colorCode, colorName string, colorSlot int, images []string) (int64, error) {
+	colorCode = normalizeBlackColorCode(colorCode, colorName)
+	if isBlackColor(colorCode, colorName) {
+		colorSlot = 1
+	}
+	if category == "" {
+		category = MaterialCategoryOther
+	}
 	imagesJSON, err := encodeRawMaterialImages(images)
 	if err != nil {
 		return 0, err
@@ -129,9 +145,9 @@ func AddRawMaterialWithImages(name, spec, unit string, stock float64, minStock f
 	defer tx.Rollback()
 
 	result, err := tx.Exec(`
-		INSERT INTO raw_materials (name, spec, stock, unit, min_stock, price, avg_cost, images)
-		VALUES (?, ?, 0, ?, ?, ?, 0, ?)
-	`, name, spec, unit, minStock, price, imagesJSON)
+		INSERT INTO raw_materials (name, spec, material_category, color_code, color_name, color_slot, stock, unit, min_stock, price, avg_cost, images)
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?)
+	`, name, spec, category, colorCode, colorName, colorSlot, unit, minStock, price, imagesJSON)
 	if err != nil {
 		return 0, err
 	}
@@ -166,6 +182,18 @@ func UpdateRawMaterial(id int, name, spec, unit string, stock float64, minStock 
 
 // 更新原材料资料。库存不属于资料字段，必须通过入库、出库、生产领料或盘点改变。
 func UpdateRawMaterialWithImages(id int, name, spec, unit string, _ float64, minStock float64, price float64, images []string) error {
+	return UpdateRawMaterialConfigured(id, name, spec, unit, minStock, price, MaterialCategoryOther, "", "", 0, images)
+}
+
+// UpdateRawMaterialConfigured 更新原材料资料和颜色属性，库存仍只能通过库存动作改变。
+func UpdateRawMaterialConfigured(id int, name, spec, unit string, minStock float64, price float64, category, colorCode, colorName string, colorSlot int, images []string) error {
+	colorCode = normalizeBlackColorCode(colorCode, colorName)
+	if isBlackColor(colorCode, colorName) {
+		colorSlot = 1
+	}
+	if category == "" {
+		category = MaterialCategoryOther
+	}
 	imagesJSON, err := encodeRawMaterialImages(images)
 	if err != nil {
 		return err
@@ -178,9 +206,10 @@ func UpdateRawMaterialWithImages(id int, name, spec, unit string, _ float64, min
 
 	if _, err := tx.Exec(`
 		UPDATE raw_materials
-		SET name = ?, spec = ?, unit = ?, min_stock = ?, price = ?, images = ?
+		SET name = ?, spec = ?, material_category = ?, color_code = ?, color_name = ?, color_slot = ?,
+		    unit = ?, min_stock = ?, price = ?, images = ?
 		WHERE id = ?
-	`, name, spec, unit, minStock, price, imagesJSON, id); err != nil {
+	`, name, spec, category, colorCode, colorName, colorSlot, unit, minStock, price, imagesJSON, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`

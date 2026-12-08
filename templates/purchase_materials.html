@@ -897,20 +897,54 @@ function toggleAllPurchaseDetails() {
     updatePurchaseToggleAllButton();
 }
 
+var purchaseSearchTimer = null;
+var purchaseSearchOrder = null;
 function applyPurchaseSearch() {
-    var searchText = ($('#searchPurchase').val() || '').toLowerCase();
+    var searchText = ($('#searchPurchase').val() || '').trim();
+    clearTimeout(purchaseSearchTimer);
+    purchaseSearchTimer = setTimeout(function () {
+        if (!searchText) {
+            purchaseSearchOrder = null;
+            renderPurchaseSearchRows();
+            return;
+        }
+        $.ajax({url:'/api/search?type=purchase_material&limit=500&q=' + encodeURIComponent(searchText), method:'GET', success:function(results){
+            purchaseSearchOrder = {};
+            (results || []).forEach(function(item, index){
+                var orderID = String(item.parent_id || 0);
+                if (orderID !== '0' && !Object.prototype.hasOwnProperty.call(purchaseSearchOrder, orderID)) purchaseSearchOrder[orderID] = index;
+            });
+            renderPurchaseSearchRows();
+        }, error:function(){ purchaseSearchOrder = null; renderPurchaseSearchRows(); }});
+    }, 220);
+}
+function renderPurchaseSearchRows() {
     var selectedMonth = $('#purchaseMonthFilter').val() || '';
-    $('#purchaseTableBody .purchase-main-row').each(function() {
-        var mainRow = $(this);
-        var orderID = mainRow.data('order-id');
-        var detailRow = $(`.purchase-detail-row[data-order-id="${orderID}"]`);
+    var tbody = $('#purchaseTableBody');
+    if (!purchaseSearchOrder) {
+        tbody.find('.purchase-main-row').each(function(){
+            var mainRow = $(this);
+            var orderID = mainRow.data('order-id');
+            var detailRow = tbody.find('.purchase-detail-row[data-order-id="' + orderID + '"]');
+            var matchesMonth = !selectedMonth || mainRow.attr('data-purchase-month') === selectedMonth;
+            mainRow.toggle(matchesMonth);
+            if (!matchesMonth) detailRow.addClass('d-none');
+            else if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') detailRow.removeClass('d-none');
+            mainRow.appendTo(tbody);
+            detailRow.appendTo(tbody);
+        });
+        updatePurchaseToggleAllButton();
+        return;
+    }
+    tbody.find('.purchase-main-row, .purchase-detail-row').addClass('d-none');
+    Object.keys(purchaseSearchOrder).sort(function(a,b){ return purchaseSearchOrder[a] - purchaseSearchOrder[b]; }).forEach(function(orderID){
+        var mainRow = tbody.find('.purchase-main-row[data-order-id="' + orderID + '"]');
+        var detailRow = tbody.find('.purchase-detail-row[data-order-id="' + orderID + '"]');
         var matchesMonth = !selectedMonth || mainRow.attr('data-purchase-month') === selectedMonth;
-        var matches = matchesMonth && (mainRow.text() + ' ' + detailRow.text()).toLowerCase().indexOf(searchText) > -1;
-        mainRow.toggle(matches);
-        if (!matches) {
-            detailRow.addClass('d-none');
-        } else if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') {
-            detailRow.removeClass('d-none');
+        if (matchesMonth) {
+            mainRow.removeClass('d-none').appendTo(tbody);
+            if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') detailRow.removeClass('d-none');
+            detailRow.appendTo(tbody);
         }
     });
     updatePurchaseToggleAllButton();

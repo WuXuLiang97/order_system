@@ -112,12 +112,13 @@ func TestPageTemplates(t *testing.T) {
 	detailData := struct {
 		Order models.Order
 		Items []struct {
-			ProductID   int
-			ProductName string
-			Spec        string
-			Unit        string
-			Quantity    int
-			Price       float64
+			ProductID     int
+			ProductName   string
+			Spec          string
+			Unit          string
+			InkSeriesName string
+			Quantity      int
+			Price         float64
 		}
 		Outbounds     []models.ProductOutbound
 		Now           time.Time
@@ -125,13 +126,14 @@ func TestPageTemplates(t *testing.T) {
 	}{
 		Order: models.Order{OrderNo: "ORDTEST", CustomerName: "测试客户", Status: 0, CreatedAt: time.Now(), TotalAmount: 100},
 		Items: []struct {
-			ProductID   int
-			ProductName string
-			Spec        string
-			Unit        string
-			Quantity    int
-			Price       float64
-		}{{ProductID: 1, ProductName: "产品A", Spec: "A型", Unit: "个", Quantity: 2, Price: 50}},
+			ProductID     int
+			ProductName   string
+			Spec          string
+			Unit          string
+			InkSeriesName string
+			Quantity      int
+			Price         float64
+		}{{ProductID: 1, ProductName: "产品A", Spec: "A型", Unit: "个", InkSeriesName: "5001", Quantity: 2, Price: 50}},
 		Outbounds:     []models.ProductOutbound{},
 		Now:           time.Now(),
 		TotalQuantity: 2,

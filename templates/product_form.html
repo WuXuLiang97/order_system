@@ -50,6 +50,25 @@
                             </select>
                         </div>
                     </div>
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">产品系列</label>
+                            <select class="form-select" id="productSeries">
+                                <option value="0">未关联产品系列</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2 mb-3">
+                            <label class="form-label">颜色代码</label>
+                            <input type="text" class="form-control" id="productColorCode" placeholder="如 C/M/Y/BK">
+                        </div>
+                        <div class="col-md-3 mb-3">
+                            <label class="form-label">颜色名称</label>
+                            <input type="text" class="form-control" id="productColorName" placeholder="如 青色">
+                        </div>
+                        <div class="col-md-3 mb-3 d-flex align-items-end">
+                            <div class="small text-muted">产品系列用于共享公共 BOM 和墨水系列配置。</div>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -72,12 +91,31 @@
                     </div>
                 </div>
             </section>
+            <section class="editor-section" id="product-common-bom">
+                <div class="editor-section-header">
+                    <div>
+                        <h5><i class="bi bi-collection"></i> 系列公共 BOM</h5>
+                        <div class="small text-muted mt-1">来自产品系列的共享材料，会自动带入该颜色产品的完整 BOM，只读不可在此修改。</div>
+                    </div>
+                    <span class="badge rounded-pill text-bg-light border" id="productCommonBOMCount">共 0 项</span>
+                </div>
+                <div class="editor-section-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead><tr><th>原材料</th><th>规格</th><th>单件用量</th><th>单位</th></tr></thead>
+                            <tbody id="productCommonBOMRows"></tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted mt-2" id="productCommonBOMStatus">未关联产品系列。</div>
+                </div>
+            </section>
+
 
             <section class="editor-section" id="product-bom">
                 <div class="editor-section-header">
                     <div>
-                        <h5><i class="bi bi-diagram-3"></i> BOM 清单</h5>
-                        <div class="small text-muted mt-1">选择原材料并填写单件用量；无 BOM 的产品保持空行即可。</div>
+                        <h5><i class="bi bi-diagram-3"></i> 产品专属 BOM</h5>
+                        <div class="small text-muted mt-1">这里只维护该产品额外或专用的材料；系列公共 BOM 已在上一区展示。</div>
                     </div>
                     <span class="badge rounded-pill text-bg-light border" id="productBOMVisibleCount">共 0 项</span>
                 </div>
@@ -129,7 +167,56 @@
 var productEditorMaterials = [];
 var productMaterialAutocomplete = null;
 var productEditorIsEdit = false;
+var productEditorSeries = [];
+var productEditorCommonBOM = [];
 
+function renderProductCommonBOM(items) {
+    productEditorCommonBOM = Array.isArray(items) ? items : [];
+    var tbody = $('#productCommonBOMRows').empty();
+    $('#productCommonBOMCount').text('共 ' + productEditorCommonBOM.length + ' 项');
+    if (!productEditorCommonBOM.length) {
+        tbody.html('<tr><td colspan="4" class="text-center text-muted">暂无公共 BOM</td></tr>');
+        $('#productCommonBOMStatus').text($('#productSeries').val() && $('#productSeries').val() !== '0' ? '当前产品系列尚未配置公共 BOM。' : '未关联产品系列。');
+        return;
+    }
+    productEditorCommonBOM.forEach(function(item) {
+        tbody.append('<tr><td>' + productEscape(item.raw_material_name || ('原材料#' + item.raw_material_id)) + '</td><td>' + productEscape(item.spec || '-') + '</td><td>' + productEscape(item.quantity) + '</td><td>' + productEscape(item.unit || '-') + '</td></tr>');
+    });
+    $('#productCommonBOMStatus').text('以下材料会继承到本产品，无需在产品专属 BOM 中重复录入。');
+}
+
+function loadProductCommonBOM(seriesID) {
+    seriesID = parseInt(seriesID, 10) || 0;
+    if (!seriesID) {
+        renderProductCommonBOM([]);
+        return;
+    }
+    $.ajax({
+        url: '/api/product-series/bom-items?id=' + encodeURIComponent(seriesID),
+        method: 'GET',
+        success: function(items) { renderProductCommonBOM(items || []); },
+        error: function(xhr) {
+            renderProductCommonBOM([]);
+            $('#productCommonBOMStatus').html('<span class="text-danger">公共 BOM 加载失败：' + productEscape(xhr.responseText || '请求失败') + '</span>');
+        }
+    });
+}
+function loadProductSeriesOptions(callback) {
+    $.ajax({
+        url: '/api/product-series',
+        method: 'GET',
+        success: function (data) {
+            productEditorSeries = Array.isArray(data) ? data : [];
+            var select = $('#productSeries');
+            select.html('<option value="0">未关联产品系列</option>');
+            productEditorSeries.forEach(function (series) {
+                select.append('<option value="' + series.id + '">' + productEscape((series.code || '') + (series.name ? ' - ' + series.name : '')) + '</option>');
+            });
+            if (callback) callback();
+        },
+        error: function () {}
+    });
+}
 function productEscape(value) {
     return String(value == null ? '' : value)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -271,6 +358,9 @@ function saveProductEditor() {
         unit: ($('#productUnit').val() || '').trim(),
         packaging: $('#productPackaging').val() || '',
         price: parseFloat($('#productPrice').val()) || 0,
+        product_series_id: parseInt($('#productSeries').val(), 10) || 0,
+        color_code: ($('#productColorCode').val() || '').trim(),
+        color_name: ($('#productColorName').val() || '').trim(),
         bom: bom.items
     };
     if (productEditorIsEdit) data.id = parseInt($('#productId').val(), 10) || 0;
@@ -295,6 +385,10 @@ function loadProductForEdit(id) {
             $('#productPackaging').val(data.packaging || '');
             $('#productStock').val(data.stock || 0);
             $('#productPrice').val(data.price || 0);
+            $('#productSeries').val(String(data.product_series_id || 0));
+            $('#productColorCode').val(data.color_code || '');
+            $('#productColorName').val(data.color_name || '');
+            loadProductCommonBOM(data.product_series_id || 0);
             $('#productBOMRows').empty();
             var bom = Array.isArray(data.bom) ? data.bom : [];
             if (!bom.length) addProductBOMRow();
@@ -315,13 +409,16 @@ function loadProductForEdit(id) {
 $(document).ready(function () {
     productEditorIsEdit = EntityEditor.entityID('id') > 0;
     EntityEditor.bindForm('#productEditorForm', saveProductEditor, { button: '#saveProductButton' });
-    if (productEditorIsEdit) {
-        loadProductForEdit(EntityEditor.entityID('id'));
-    } else {
-        loadProductEditorMaterials();
-        addProductBOMRow();
-        EntityEditor.markClean();
-    }
+    $('#productSeries').on('change', function () { loadProductCommonBOM(this.value); });
+    loadProductSeriesOptions(function () {
+        if (productEditorIsEdit) {
+            loadProductForEdit(EntityEditor.entityID('id'));
+        } else {
+            loadProductEditorMaterials();
+            addProductBOMRow();
+            EntityEditor.markClean();
+        }
+    });
 });
 </script>
 {{end}}

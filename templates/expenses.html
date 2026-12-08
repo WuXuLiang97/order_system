@@ -43,6 +43,8 @@
 {{end}}{{define "scripts"}}
 <script>
 var expenseRecords = [];
+var expenseSearchOrder = null;
+var expenseSearchTimer = null;
 
 function escapeExpenseHtml(value) {
     return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -144,6 +146,18 @@ function loadExpenses() {
         },
         error: function (xhr) { alert('加载费用记录失败: ' + xhr.responseText); }
     });
+}
+function applyExpenseSearch() {
+    var keyword = ($('#expenseSearch').val() || '').trim();
+    clearTimeout(expenseSearchTimer);
+    expenseSearchTimer = setTimeout(function () {
+        if (!keyword) { expenseSearchOrder = null; renderExpenseTable(); return; }
+        $.ajax({url:'/api/search?type=expense&limit=300&q=' + encodeURIComponent(keyword), method:'GET', success:function(results){
+            expenseSearchOrder = {};
+            (results || []).forEach(function(item,index){ expenseSearchOrder[String(item.id)] = index; });
+            renderExpenseTable();
+        }, error:function(){ expenseSearchOrder = null; renderExpenseTable(); }});
+    }, 220);
 }
 function clearExpenseFilters() {
     $('#expenseSearch').val('');

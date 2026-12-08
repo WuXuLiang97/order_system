@@ -697,6 +697,7 @@
                                         <th>产品名称 <span class="text-danger">*</span></th>
                                         <th>规格型号</th>
                                         <th>单位</th>
+                                        <th>墨水系列 / BOM</th>
                                         <th class="order-grid-number">销售数量 <span class="text-danger">*</span></th>
                                         <th class="order-grid-number">单价</th>
                                         <th class="order-grid-number">金额</th>
@@ -769,6 +770,36 @@
     </div>
     <div class="order-product-autocomplete-list" id="orderProductAutocompleteList" role="listbox"></div>
 </div>
+<!-- 订单 BOM 编辑弹窗 -->
+<div class="modal fade" id="orderBomModal" tabindex="-1" aria-labelledby="orderBomModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title" id="orderBomModalTitle">订单 BOM 配置</h5>
+                    <div class="small text-muted" id="orderBomModalSubtitle"></div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2 small">这里修改的是本订单明细的 BOM 快照，不会修改产品标准 BOM。</div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead><tr><th>原材料</th><th style="width:180px;">单件用量</th><th style="width:70px;"></th></tr></thead>
+                        <tbody id="orderBomModalRows"></tbody>
+                    </table>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addOrderBomModalRow()"><i class="bi bi-plus"></i> 添加原材料</button>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-info d-none" id="orderBomVersionButton" onclick="showOrderBOMVersions()">版本历史</button>
+                <button type="button" class="btn btn-outline-secondary" onclick="clearOrderBomCustomization()">恢复默认 BOM</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="saveOrderBomModal()">应用本订单 BOM</button>
+            </div>
+        </div>
+    </div>
+</div>
 {{end}}
 
 {{define "scripts"}}
@@ -782,6 +813,12 @@ var orderProductAutocompleteIndex = -1;
 var orderIsEdit = false;
 var orderIsDraft = false;
 var orderItemsReadOnly = false;
+var currentOrderStatus = -1;
+var orderCanReviseBOM = false;
+var orderBomRevisionMode = false;
+var orderBomMaterials = null;
+var orderCanManageFullBOM = !!(window.PERMS && (window.PERMS['product:manage'] || window.PERMS['material:manage']));
+var orderBomModalRow = null;
 
 var ORDER_CURRENCIES = ['CNY','USD','EUR','GBP','JPY','HKD','AUD'];
 var ORDER_TRADE_TERMS = ['EXW','FOB','CIF','DDP'];
@@ -1092,6 +1129,10 @@ function clearOrderItemProduct(input) {
     row.find('.item-price').val('');
     row.find('.item-amount').text('0.00');
     row.find('.item-product-hint').empty();
+    row.find('.item-ink-series').empty();
+    row.find('.item-bom-customized').val('0');
+    row.find('.item-bom-json').val('');
+    row.find('.item-bom-hint').empty();
     recalcOrderSummary();
 }
 
@@ -1105,6 +1146,218 @@ function findOrderProductByText(value) {
     return matches.length === 1 ? matches[0] : null;
 }
 
+function orderBOMJSONFromItem(item) {
+    if (!item || !Array.isArray(item.bom) || !item.bom.length) return '';
+    var lines = [];
+    item.bom.forEach(function (line) {
+        var rawID = parseInt(line.raw_material_id, 10) || 0;
+        var qty = Number(line.quantity_per_unit != null ? line.quantity_per_unit : line.quantity);
+        if (rawID > 0 && qty > 0) lines.push({ raw_material_id: rawID, quantity: qty });
+    });
+    return lines.length ? JSON.stringify(lines) : '';
+}
+
+function loadOrderBOMMaterials(callback) {
+    if (orderBomMaterials) {
+        if (callback) callback();
+        return;
+    }
+    $.ajax({
+        url: '/api/raw-materials',
+        method: 'GET',
+        success: function (data) {
+            orderBomMaterials = {};
+            (data || []).forEach(function (material) { orderBomMaterials[material.id] = material; });
+            if (callback) callback();
+        },
+        error: function () {
+            orderBomMaterials = {};
+            if (callback) callback();
+        }
+    });
+}
+
+function orderBomMaterialLabel(material) {
+    if (!material) return '原材料';
+    return (material.name || '') + (material.spec ? ' / ' + material.spec : '') + (material.unit ? ' / ' + material.unit : '');
+}
+
+function orderBomMaterialOptions(selectedID) {
+    var options = '<option value="0">选择原材料</option>';
+    var list = orderBomMaterials ? Object.keys(orderBomMaterials).map(function (key) { return orderBomMaterials[key]; }) : [];
+    list = list.filter(function (material) {
+        return orderCanManageFullBOM || material.material_category === 'ink' || Number(material.id) === Number(selectedID);
+    });
+    list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'); });
+    list.forEach(function (material) {
+        options += '<option value="' + material.id + '"' + (Number(selectedID) === Number(material.id) ? ' selected' : '') + '>' + orderEscape(orderBomMaterialLabel(material)) + '</option>';
+    });
+    return options;
+}
+
+function applyOrderInkSeriesOptions(row, product, selectedID) {
+    var select = row.find('.item-ink-series');
+    if (!select.length) return;
+    var allowed = product && Array.isArray(product.allowed_ink_series) ? product.allowed_ink_series : [];
+    var defaultID = product ? Number(product.default_ink_series_id || 0) : 0;
+    var options = '<option value="0">使用产品默认墨水系列</option>';
+    allowed.forEach(function (series) {
+        options += '<option value="' + series.id + '">' + orderEscape((series.code || '') + (series.name ? ' - ' + series.name : '')) + '</option>';
+    });
+    select.html(options);
+    var chosen = Number(selectedID || 0) || defaultID;
+    if (chosen > 0 && select.find('option[value="' + chosen + '"]').length === 0) {
+        select.append('<option value="' + chosen + '">已选墨水系列 #' + chosen + '</option>');
+    }
+    select.val(String(chosen));
+}
+
+function addOrderBomModalRow(item) {
+    item = item || {};
+    var rawID = parseInt(item.raw_material_id, 10) || 0;
+    var qty = item.quantity == null ? '' : item.quantity;
+    var material = orderBomMaterials ? orderBomMaterials[rawID] : null;
+    var lockNonInk = !orderCanManageFullBOM && material && material.material_category !== 'ink';
+    var selectDisabled = lockNonInk ? ' disabled' : '';
+    var qtyReadonly = lockNonInk ? ' readonly' : '';
+    var deleteButton = lockNonInk ? '' : '<button type="button" class="btn btn-link btn-sm text-danger p-0" onclick="$(this).closest(\'tr\').remove()"><i class="bi bi-trash"></i></button>';
+    var row = $('<tr class="order-bom-modal-row">' +
+        '<td><select class="form-select form-select-sm order-bom-material"' + selectDisabled + '>' + orderBomMaterialOptions(rawID) + '</select></td>' +
+        '<td><input type="number" class="form-control form-control-sm order-bom-quantity" min="0" step="0.000001" value="' + orderEscape(qty) + '" placeholder="单件用量"' + qtyReadonly + '></td>' +
+        '<td class="text-end">' + deleteButton + '</td>' +
+        '</tr>');
+    $('#orderBomModalRows').append(row);
+}
+
+function renderOrderBomModal(lines) {
+    $('#orderBomModalRows').empty();
+    (lines || []).forEach(function (line) { addOrderBomModalRow(line); });
+    if (!$('#orderBomModalRows .order-bom-modal-row').length) addOrderBomModalRow();
+}
+
+function openOrderBomModal(button) {
+    if (orderItemsReadOnly && !orderCanReviseBOM) return;
+    var row = $(button).closest('.order-item-row');
+    var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
+    if (!productID) {
+        alert('请先选择产品');
+        return;
+    }
+    orderBomModalRow = row;
+    orderBomRevisionMode = orderItemsReadOnly;
+    $('#orderBomVersionButton').toggleClass('d-none', !orderBomRevisionMode);
+    var product = orderProducts.find(function (p) { return Number(p.id) === productID; }) || {};
+    var inkSeriesID = parseInt(row.find('.item-ink-series').val(), 10) || 0;
+    $('#orderBomModalTitle').text(orderBomRevisionMode ? ('订单 BOM 变更 - ' + (product.name || '')) : ('订单 BOM 配置 - ' + (product.name || '')));
+    $('#orderBomModalSubtitle').text('产品 ID ' + productID + (inkSeriesID ? '，墨水系列 ID ' + inkSeriesID : '，使用产品默认墨水系列'));
+    loadOrderBOMMaterials(function () {
+        if (orderBomRevisionMode) {
+            var orderItemID = parseInt(row.find('.item-order-item-id').val(), 10) || 0;
+            $.ajax({
+                url: '/api/orders/item-bom?order_item_id=' + encodeURIComponent(orderItemID),
+                method: 'GET',
+                success: function (data) {
+                    renderOrderBomModal(data || []);
+                    $('#orderBomModal').modal('show');
+                },
+                error: function (xhr) { alert('加载订单 BOM 失败：' + xhr.responseText); }
+            });
+            return;
+        }
+        var custom = [];
+        try { custom = JSON.parse(row.find('.item-bom-json').val() || '[]'); } catch (e) { custom = []; }
+        if (custom && custom.length) {
+            renderOrderBomModal(custom);
+            $('#orderBomModal').modal('show');
+            return;
+        }
+        $.ajax({
+            url: '/api/products/bom-preview?product_id=' + encodeURIComponent(productID) + '&ink_series_id=' + encodeURIComponent(inkSeriesID),
+            method: 'GET',
+            success: function (data) {
+                renderOrderBomModal(data.items || []);
+                $('#orderBomModal').modal('show');
+            },
+            error: function (xhr) {
+                alert('加载 BOM 失败：' + (xhr.responseText || '请检查产品和墨水系列配置'));
+            }
+        });
+    });
+}
+
+function saveOrderBomModal() {
+    if (!orderBomModalRow || !orderBomModalRow.length) return;
+    var lines = [];
+    $('#orderBomModalRows .order-bom-modal-row').each(function () {
+        var row = $(this);
+        var rawID = parseInt(row.find('.order-bom-material').val(), 10) || 0;
+        var qty = parseFloat(row.find('.order-bom-quantity').val()) || 0;
+        if (rawID > 0 && qty > 0) lines.push({ raw_material_id: rawID, quantity: qty });
+    });
+    if (!lines.length) {
+        alert('至少填写一行有效的 BOM 原材料和用量');
+        return;
+    }
+    if (orderBomRevisionMode) {
+        var reason = prompt('请输入 BOM 变更原因', '客户需求调整');
+        if (!reason) return;
+        var orderItemID = parseInt(orderBomModalRow.find('.item-order-item-id').val(), 10) || 0;
+        $.ajax({
+            url: '/api/orders/item-bom/revision',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ order_item_id: orderItemID, items: lines, reason: reason }),
+            success: function (res) {
+                var msg = res.message || '订单 BOM 已生成新版本';
+                if (res.demand_diff && res.demand_diff.length) {
+                    msg += '\n原材料需求变化：\n' + res.demand_diff.map(function (d) { return (d.raw_material_name || ('原材料#' + d.raw_material_id)) + '：' + d.difference; }).join('\n');
+                }
+                alert(msg);
+                $('#orderBomModal').modal('hide');
+                window.location.reload();
+            },
+            error: function (xhr) { alert('BOM 变更失败：' + xhr.responseText); }
+        });
+        return;
+    }
+    orderBomModalRow.find('.item-bom-json').val(JSON.stringify(lines));
+    orderBomModalRow.find('.item-bom-customized').val('1');
+    orderBomModalRow.find('.item-bom-hint').text('客户定制 BOM（' + lines.length + ' 项）');
+    $('#orderBomModal').modal('hide');
+    EntityEditor.markDirty();
+}
+
+function showOrderBOMVersions() {
+    if (!orderBomModalRow || !orderBomModalRow.length) return;
+    var orderItemID = parseInt(orderBomModalRow.find('.item-order-item-id').val(), 10) || 0;
+    $.ajax({
+        url: '/api/orders/item-bom/versions?order_item_id=' + encodeURIComponent(orderItemID),
+        method: 'GET',
+        success: function (data) {
+            if (!data || !data.length) { alert('暂无 BOM 版本记录'); return; }
+            alert(data.map(function (v) { return 'V' + v.version_no + '：' + (v.reason || '-') + '（' + String(v.created_at || '').slice(0,19).replace('T',' ') + '）'; }).join('\n'));
+        },
+        error: function (xhr) { alert('加载版本历史失败：' + xhr.responseText); }
+    });
+}
+
+function clearOrderBomCustomization() {
+    if (!orderBomModalRow || !orderBomModalRow.length) return;
+    orderBomModalRow.find('.item-bom-json').val('');
+    orderBomModalRow.find('.item-bom-customized').val('0');
+    orderBomModalRow.find('.item-bom-hint').empty();
+    $('#orderBomModal').modal('hide');
+    EntityEditor.markDirty();
+}
+
+function parseOrderRowBOM(row) {
+    try {
+        var parsed = JSON.parse(row.find('.item-bom-json').val() || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
 function selectOrderProduct(input, productID) {
     input = $(input).first();
     if (!input.length) return;
@@ -1119,6 +1372,10 @@ function selectOrderProduct(input, productID) {
     row.find('.item-price').val(Number(product.price || 0).toFixed(2));
     row.find('.item-quantity').val(row.find('.item-quantity').val() || 1);
     row.find('.item-product-hint').text(orderProductRowMeta(product));
+    applyOrderInkSeriesOptions(row, product, 0);
+    row.find('.item-bom-customized').val('0');
+    row.find('.item-bom-json').val('');
+    row.find('.item-bom-hint').empty();
     hideOrderProductAutocomplete();
     recalcOrderItem(row.find('.item-quantity')[0]);
     EntityEditor.markDirty();
@@ -1148,6 +1405,12 @@ function loadOrderProducts() {
         method: 'GET',
         success: function (data) {
             orderProducts = Array.isArray(data) ? data : [];
+            $('#orderItems .order-item-row').each(function () {
+                var row = $(this);
+                var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
+                var product = orderProducts.find(function (p) { return Number(p.id) === productID; });
+                if (product) applyOrderInkSeriesOptions(row, product, parseInt(row.find('.item-ink-series').val(), 10) || 0);
+            });
             if (orderProductAutocompleteInput && orderProductAutocompleteInput.length) {
                 var keyword = isMobileOrderProductAutocomplete()
                     ? $('#orderProductAutocompleteSearch').val()
@@ -1172,6 +1435,7 @@ function orderItemRowHtml(item) {
     var price = item.price == null ? '' : item.price;
     var amount = item.amount == null ? ((parseFloat(quantity) || 0) * (parseFloat(price) || 0)).toFixed(2) : Number(item.amount || 0).toFixed(2);
     var disabled = orderItemsReadOnly ? 'disabled' : '';
+    var bomButtonDisabled = (orderItemsReadOnly && !orderCanReviseBOM) ? 'disabled' : '';
     var mobilePicker = isMobileOrderProductAutocomplete();
     var pickerAttrs = mobilePicker ? 'readonly inputmode="none" aria-haspopup="dialog" ' : '';
     var productPlaceholder = mobilePicker ? '点击选择产品' : '输入产品名称、规格或包装';
@@ -1180,17 +1444,24 @@ function orderItemRowHtml(item) {
     var specClass = spec ? '' : ' is-empty';
     var unitClass = unit ? '' : ' is-empty';
     return '<tr class="order-item-row">' +
-        '<td class="order-item-name-wrap order-item-cell-name" data-label="产品名称"><input type="hidden" class="item-product-id" value="' + productID + '"><input type="text" class="form-control item-product-name" value="' + name + '" placeholder="' + productPlaceholder + '" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="orderProductAutocompleteList" aria-expanded="false" ' + pickerAttrs + disabled + '>' +
+        '<td class="order-item-name-wrap order-item-cell-name" data-label="产品名称"><input type="hidden" class="item-order-item-id" value="' + (item.order_item_id || 0) + '"><input type="hidden" class="item-product-id" value="' + productID + '"><input type="text" class="form-control item-product-name" value="' + name + '" placeholder="' + productPlaceholder + '" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="orderProductAutocompleteList" aria-expanded="false" ' + pickerAttrs + disabled + '>' +
         '<div class="order-item-hint item-product-hint"></div></td>' +
         '<td class="order-item-cell-spec" data-label="规格"><span class="order-grid-value item-spec' + specClass + '">' + specText + '</span></td>' +
         '<td class="order-item-cell-unit" data-label="单位"><span class="order-grid-value item-unit' + unitClass + '">' + unitText + '</span></td>' +
+        '<td class="order-item-cell-ink" data-label="墨水系列 / BOM"><select class="form-select form-select-sm item-ink-series" ' + disabled + '></select><input type="hidden" class="item-bom-customized" value="' + (item.bom_customized ? '1' : '0') + '"><input type="hidden" class="item-bom-json" value="' + orderEscape(orderBOMJSONFromItem(item)) + '"><button type="button" class="btn btn-link btn-sm p-0 item-bom-button" onclick="openOrderBomModal(this)" ' + bomButtonDisabled + '>查看/修改 BOM</button><div class="order-item-hint item-bom-hint"></div></td>' +
         '<td class="order-grid-number order-item-cell-qty" data-label="销售数量"><input type="number" class="form-control item-quantity" min="1" step="1" inputmode="numeric" value="' + orderEscape(quantity) + '" ' + disabled + ' oninput="recalcOrderItem(this)"></td>' +
         '<td class="order-grid-number order-item-cell-price" data-label="单价"><input type="number" class="form-control item-price" min="0" step="0.01" inputmode="decimal" value="' + orderEscape(price) + '" ' + disabled + ' oninput="recalcOrderItem(this)"></td>' +
         '<td class="order-grid-number order-item-cell-amount" data-label="金额"><span class="order-item-amount item-amount">' + orderEscape(amount) + '</span></td>' +
         '<td class="text-end order-item-cell-remove"><button type="button" class="order-item-remove" onclick="removeOrderItem(this)" title="删除此行" aria-label="删除此行" ' + disabled + '><i class="bi bi-trash"></i></button></td></tr>';
 }
 function renderOrderItemRow(item) {
-    $('#orderItems').append(orderItemRowHtml(item || {}));
+    item = item || {};
+    $('#orderItems').append(orderItemRowHtml(item));
+    var row = $('#orderItems .order-item-row:last');
+    var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
+    var product = orderProducts.find(function (p) { return Number(p.id) === productID; }) || {};
+    applyOrderInkSeriesOptions(row, product, item.ink_series_id || 0);
+    if (item.bom_customized) row.find('.item-bom-hint').text('客户定制 BOM');
     recalcOrderSummary();
 }
 
@@ -1255,7 +1526,15 @@ function validateOrderItems() {
         if (!productID) errors.push('第 ' + (index + 1) + ' 行：请选择产品');
         else if (quantity <= 0) errors.push('第 ' + (index + 1) + ' 行：销售数量必须大于 0');
         else if (priceText === '' || isNaN(price) || price < 0) errors.push('第 ' + (index + 1) + ' 行：请输入有效单价');
-        else items.push({ product_id: productID, quantity: quantity, price: price });
+        else items.push({
+            product_id: productID,
+            quantity: quantity,
+            price: price,
+            ink_series_id: parseInt(row.find('.item-ink-series').val(), 10) || 0,
+            bom_customized: row.find('.item-bom-customized').val() === '1',
+            bom_note: String(row.find('.item-bom-note').val() || '').trim(),
+            bom: parseOrderRowBOM(row)
+        });
     });
     return { items: items, errors: errors };
 }
@@ -1270,7 +1549,15 @@ function collectOrderDraftItems() {
         if (isNaN(quantity) || quantity < 0) quantity = 0;
         var price = parseFloat(row.find('.item-price').val());
         if (isNaN(price) || price < 0) price = 0;
-        items.push({ product_id: productID, quantity: quantity, price: price });
+        items.push({
+            product_id: productID,
+            quantity: quantity,
+            price: price,
+            ink_series_id: parseInt(row.find('.item-ink-series').val(), 10) || 0,
+            bom_customized: row.find('.item-bom-customized').val() === '1',
+            bom_note: String(row.find('.item-bom-note').val() || '').trim(),
+            bom: parseOrderRowBOM(row)
+        });
     });
     return items;
 }
@@ -1371,8 +1658,10 @@ function loadOrderForEdit(id) {
         method: 'GET',
         success: function (data) {
             var order = data.order || {};
-            orderIsDraft = Number(order.status) === 5;
+            currentOrderStatus = Number(order.status);
+            orderIsDraft = currentOrderStatus === 5;
             orderItemsReadOnly = !orderIsDraft;
+            orderCanReviseBOM = !orderIsDraft && [0, 1, 2].indexOf(currentOrderStatus) >= 0;
             $('#orderId').val(order.id || id);
             $('#customerId').val(order.customer_id || '');
             $('#customerSearchInput').val(order.customer_name || '');

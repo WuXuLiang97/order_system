@@ -27,18 +27,19 @@ func ListProducts(w http.ResponseWriter, r *http.Request) {
 	// 为每个产品添加 has_bom 字段
 	type ProductWithBOM struct {
 		models.Product
-		HasBOM bool `json:"has_bom"`
+		HasBOM           bool               `json:"has_bom"`
+		AllowedInkSeries []models.InkSeries `json:"allowed_ink_series"`
 	}
 	result := make([]ProductWithBOM, len(products))
 
 	for i, p := range products {
 		boms, err := models.GetBOMByProduct(p.ID)
-		if err != nil {
-			// 出错时视为无BOM，不影响整体返回
-			result[i] = ProductWithBOM{Product: p, HasBOM: false}
-			continue
+		hasBOM := false
+		if err == nil {
+			hasBOM = len(boms) > 0
 		}
-		result[i] = ProductWithBOM{Product: p, HasBOM: len(boms) > 0}
+		allowed, _ := models.GetProductSeriesAllowedInkSeries(p.ProductSeriesID)
+		result[i] = ProductWithBOM{Product: p, HasBOM: hasBOM, AllowedInkSeries: allowed}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -76,12 +77,15 @@ func GetProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	allowed, _ := models.GetProductSeriesAllowedInkSeries(product.ProductSeriesID)
 	result := struct {
 		models.Product
-		BOM []models.ProductBOM `json:"bom"`
+		BOM              []models.ProductBOM `json:"bom"`
+		AllowedInkSeries []models.InkSeries  `json:"allowed_ink_series"`
 	}{
-		Product: *product,
-		BOM:     boms,
+		Product:          *product,
+		BOM:              boms,
+		AllowedInkSeries: allowed,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -96,13 +100,16 @@ func AddProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name      string  `json:"name"`
-		Spec      string  `json:"spec"`
-		Unit      string  `json:"unit"`
-		Packaging string  `json:"packaging"`
-		Stock     int     `json:"stock"`
-		Price     float64 `json:"price"`
-		BOM       []struct {
+		Name            string  `json:"name"`
+		Spec            string  `json:"spec"`
+		Unit            string  `json:"unit"`
+		Packaging       string  `json:"packaging"`
+		ProductSeriesID int     `json:"product_series_id"`
+		ColorCode       string  `json:"color_code"`
+		ColorName       string  `json:"color_name"`
+		Stock           int     `json:"stock"`
+		Price           float64 `json:"price"`
+		BOM             []struct {
 			RawMaterialID int     `json:"raw_material_id"`
 			Quantity      float64 `json:"quantity"`
 		} `json:"bom"`
@@ -124,7 +131,7 @@ func AddProduct(w http.ResponseWriter, r *http.Request) {
 		req.Price = 0
 	}
 
-	id, err := models.AddProduct(req.Name, req.Spec, req.Unit, req.Packaging, req.Stock, req.Price)
+	id, err := models.AddProductWithConfig(req.Name, req.Spec, req.Unit, req.Packaging, req.Stock, req.Price, req.ProductSeriesID, req.ColorCode, req.ColorName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -159,13 +166,16 @@ func UpdateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		ID        int     `json:"id"`
-		Name      string  `json:"name"`
-		Spec      string  `json:"spec"`
-		Unit      string  `json:"unit"`
-		Packaging string  `json:"packaging"`
-		Price     float64 `json:"price"`
-		BOM       []struct {
+		ID              int     `json:"id"`
+		Name            string  `json:"name"`
+		Spec            string  `json:"spec"`
+		Unit            string  `json:"unit"`
+		Packaging       string  `json:"packaging"`
+		ProductSeriesID int     `json:"product_series_id"`
+		ColorCode       string  `json:"color_code"`
+		ColorName       string  `json:"color_name"`
+		Price           float64 `json:"price"`
+		BOM             []struct {
 			RawMaterialID int     `json:"raw_material_id"`
 			Quantity      float64 `json:"quantity"`
 		} `json:"bom"`
@@ -189,7 +199,7 @@ func UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := models.UpdateProduct(req.ID, req.Name, req.Spec, req.Unit, req.Packaging, 0, req.Price)
+	err := models.UpdateProductWithConfig(req.ID, req.Name, req.Spec, req.Unit, req.Packaging, req.Price, req.ProductSeriesID, req.ColorCode, req.ColorName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -252,19 +262,39 @@ func DeleteProduct(w http.ResponseWriter, r *http.Request) {
 }
 
 // productionItemRequest 描述一行生产入库明细。
+type productionBOMRequest struct {
+	RawMaterialID  int     `json:"raw_material_id"`
+	ActualQuantity float64 `json:"actual_quantity"`
+}
+
+// productionItemRequest 描述一行生产入库明细。
 type productionItemRequest struct {
-	ProductID int     `json:"product_id"`
-	Quantity  float64 `json:"quantity"`
+	ProductID   int                    `json:"product_id"`
+	OrderItemID int                    `json:"order_item_id"`
+	InkSeriesID int                    `json:"ink_series_id"`
+	Quantity    float64                `json:"quantity"`
+	BOM         []productionBOMRequest `json:"bom"`
+}
+
+type productionBOMUsageView struct {
+	RawMaterialID   int     `json:"raw_material_id"`
+	PlannedQuantity float64 `json:"planned_quantity"`
+	ActualQuantity  float64 `json:"actual_quantity"`
+	UnitCost        float64 `json:"unit_cost"`
+	TotalCost       float64 `json:"total_cost"`
 }
 
 // productionLineResult 返回单个产品的入库结果，用于批量汇总与前端展示。
 type productionLineResult struct {
-	ProductID    int     `json:"product_id"`
-	ProductName  string  `json:"product_name"`
-	Quantity     float64 `json:"quantity"`
-	MaterialCost float64 `json:"material_cost"`
-	UnitCost     float64 `json:"unit_cost"`
-	HasBOM       bool    `json:"has_bom"`
+	ProductID    int                      `json:"product_id"`
+	ProductName  string                   `json:"product_name"`
+	OrderItemID  int                      `json:"order_item_id"`
+	InkSeriesID  int                      `json:"ink_series_id"`
+	Quantity     float64                  `json:"quantity"`
+	MaterialCost float64                  `json:"material_cost"`
+	UnitCost     float64                  `json:"unit_cost"`
+	HasBOM       bool                     `json:"has_bom"`
+	BOMUsage     []productionBOMUsageView `json:"bom_usage"`
 }
 
 type productionBOMLine struct {
@@ -272,13 +302,34 @@ type productionBOMLine struct {
 	Quantity      float64
 }
 
-// normalizeProductionItems 校验并合并生产入库明细：同一产品合并数量，避免重复领料、重复计成本。
+type productionMergeKey struct {
+	ProductID   int
+	OrderItemID int
+	InkSeriesID int
+}
+
+func mergeProductionBOM(old, incoming []productionBOMRequest) []productionBOMRequest {
+	byMaterial := make(map[int]float64)
+	for _, item := range old {
+		byMaterial[item.RawMaterialID] += item.ActualQuantity
+	}
+	for _, item := range incoming {
+		byMaterial[item.RawMaterialID] += item.ActualQuantity
+	}
+	result := make([]productionBOMRequest, 0, len(byMaterial))
+	for rawID, qty := range byMaterial {
+		result = append(result, productionBOMRequest{RawMaterialID: rawID, ActualQuantity: qty})
+	}
+	return result
+}
+
+// normalizeProductionItems 合并同一产品、同一订单明细、同一墨水系列的行。
 func normalizeProductionItems(items []productionItemRequest) ([]productionItemRequest, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("请至少填写一个入库产品")
 	}
 	merged := make([]productionItemRequest, 0, len(items))
-	indexByProduct := make(map[int]int)
+	indexByKey := make(map[productionMergeKey]int)
 	for _, item := range items {
 		if item.ProductID <= 0 {
 			return nil, fmt.Errorf("产品ID不正确")
@@ -286,21 +337,74 @@ func normalizeProductionItems(items []productionItemRequest) ([]productionItemRe
 		if item.Quantity <= 0 {
 			return nil, fmt.Errorf("生产数量必须大于0")
 		}
-		if idx, ok := indexByProduct[item.ProductID]; ok {
+		key := productionMergeKey{ProductID: item.ProductID, OrderItemID: item.OrderItemID, InkSeriesID: item.InkSeriesID}
+		if idx, ok := indexByKey[key]; ok {
 			merged[idx].Quantity += item.Quantity
+			merged[idx].BOM = mergeProductionBOM(merged[idx].BOM, item.BOM)
 			continue
 		}
-		indexByProduct[item.ProductID] = len(merged)
+		indexByKey[key] = len(merged)
 		merged = append(merged, item)
 	}
 	return merged, nil
 }
 
-// produceOneProductTx 在调用方事务内完成单个产品的生产入库：
-// 先按 BOM 扣减原材料并冻结领料成本，再把成本结转到成品库存。
+func convertSnapshotToProductionLines(lines []models.OrderItemBOMLine) []productionBOMLine {
+	result := make([]productionBOMLine, 0, len(lines))
+	for _, line := range lines {
+		result = append(result, productionBOMLine{RawMaterialID: line.RawMaterialID, Quantity: line.QuantityPerUnit})
+	}
+	return result
+}
+
+func resolveProductionBOMTx(tx *sql.Tx, item productionItemRequest) ([]productionBOMLine, int, int, error) {
+	if item.OrderItemID > 0 {
+		var orderID, orderProductID, inkSeriesID int
+		var orderQuantity float64
+		if err := tx.QueryRow(`SELECT order_id, product_id, quantity, ink_series_id FROM order_items WHERE id = ? FOR UPDATE`, item.OrderItemID).
+			Scan(&orderID, &orderProductID, &orderQuantity, &inkSeriesID); err != nil {
+			if err == sql.ErrNoRows {
+				return nil, 0, 0, fmt.Errorf("订单明细不存在或已被删除")
+			}
+			return nil, 0, 0, err
+		}
+		if orderProductID != item.ProductID {
+			return nil, 0, 0, fmt.Errorf("生产产品与订单明细不一致")
+		}
+		snapshot, err := models.GetOrderItemBOMSnapshotTx(tx, item.OrderItemID)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		if len(snapshot) > 0 {
+			return convertSnapshotToProductionLines(snapshot), orderID, inkSeriesID, nil
+		}
+		lines, resolvedInkSeriesID, err := models.ResolveProductBOMTx(tx, item.ProductID, inkSeriesID)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		result := make([]productionBOMLine, 0, len(lines))
+		for _, line := range lines {
+			result = append(result, productionBOMLine{RawMaterialID: line.RawMaterialID, Quantity: line.Quantity})
+		}
+		return result, orderID, resolvedInkSeriesID, nil
+	}
+
+	lines, resolvedInkSeriesID, err := models.ResolveProductBOMTx(tx, item.ProductID, item.InkSeriesID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	result := make([]productionBOMLine, 0, len(lines))
+	for _, line := range lines {
+		result = append(result, productionBOMLine{RawMaterialID: line.RawMaterialID, Quantity: line.Quantity})
+	}
+	return result, 0, resolvedInkSeriesID, nil
+}
+
+// produceOneProductTx 按订单 BOM 快照或默认 BOM 领料，并记录计划用量与实际用量。
 func produceOneProductTx(tx *sql.Tx, item productionItemRequest, productionNo, batchNo, productionRemark string, occurredAt time.Time, userID int) (productionLineResult, error) {
 	var result productionLineResult
 	result.ProductID = item.ProductID
+	result.OrderItemID = item.OrderItemID
 	result.Quantity = item.Quantity
 
 	var productName string
@@ -312,46 +416,75 @@ func produceOneProductTx(tx *sql.Tx, item productionItemRequest, productionNo, b
 	}
 	result.ProductName = productName
 
-	rows, err := tx.Query("SELECT raw_material_id, quantity FROM product_bom WHERE product_id = ? ORDER BY raw_material_id ASC", item.ProductID)
+	boms, orderID, inkSeriesID, err := resolveProductionBOMTx(tx, item)
 	if err != nil {
 		return result, err
 	}
-	var boms []productionBOMLine
-	for rows.Next() {
-		var line productionBOMLine
-		if err := rows.Scan(&line.RawMaterialID, &line.Quantity); err != nil {
-			rows.Close()
-			return result, err
-		}
-		boms = append(boms, line)
-	}
-	if err := rows.Close(); err != nil {
-		return result, err
-	}
-	if err := rows.Err(); err != nil {
-		return result, err
-	}
+	result.InkSeriesID = inkSeriesID
 	result.HasBOM = len(boms) > 0
 
-	materialCost := 0.0
-	for _, bom := range boms {
-		consumeQty := bom.Quantity * item.Quantity
-		movement, err := models.ApplyStockDeltaTx(tx, models.StockMovementInput{
-			ItemType:        models.InventoryItemRawMaterial,
-			ItemID:          bom.RawMaterialID,
-			Quantity:        -consumeQty,
-			MovementType:    models.MovementProductionConsume,
-			ReferenceType:   "production",
-			ReferenceNo:     productionNo,
-			OccurredAt:      occurredAt,
-			BatchNo:         batchNo,
-			Remark:          productionRemark,
-			CreatedByUserID: userID,
-		})
-		if err != nil {
-			return result, fmt.Errorf("产品「%s」领料失败：%v", productName, err)
+	actualByMaterial := make(map[int]float64)
+	actualProvided := make(map[int]bool)
+	for _, actual := range item.BOM {
+		if actual.RawMaterialID <= 0 {
+			return result, fmt.Errorf("实际领料原材料ID无效")
 		}
-		materialCost += -movement.TotalCost
+		if actual.ActualQuantity < 0 {
+			return result, fmt.Errorf("实际领料数量不能小于0")
+		}
+		actualByMaterial[actual.RawMaterialID] += actual.ActualQuantity
+		actualProvided[actual.RawMaterialID] = true
+	}
+
+	materialCost := 0.0
+	usageViews := make([]productionBOMUsageView, 0, len(boms))
+	for _, bom := range boms {
+		plannedQty := bom.Quantity * item.Quantity
+		actualQty := plannedQty
+		if actualProvided[bom.RawMaterialID] {
+			actualQty = actualByMaterial[bom.RawMaterialID]
+		}
+		unitCost, totalCost := 0.0, 0.0
+		if actualQty > 0 {
+			movement, err := models.ApplyStockDeltaTx(tx, models.StockMovementInput{
+				ItemType:        models.InventoryItemRawMaterial,
+				ItemID:          bom.RawMaterialID,
+				Quantity:        -actualQty,
+				MovementType:    models.MovementProductionConsume,
+				ReferenceType:   "production",
+				ReferenceNo:     productionNo,
+				OrderItemID:     item.OrderItemID,
+				OccurredAt:      occurredAt,
+				BatchNo:         batchNo,
+				Remark:          productionRemark,
+				CreatedByUserID: userID,
+			})
+			if err != nil {
+				return result, fmt.Errorf("产品「%s」领料失败：%v", productName, err)
+			}
+			unitCost = movement.UnitCost
+			totalCost = -movement.TotalCost
+			materialCost += totalCost
+		}
+		if err := models.RecordProductionBOMUsageTx(tx, productionNo, orderID, item.OrderItemID, item.ProductID, bom.RawMaterialID, plannedQty, actualQty, unitCost, totalCost, userID); err != nil {
+			return result, err
+		}
+		usageViews = append(usageViews, productionBOMUsageView{
+			RawMaterialID: bom.RawMaterialID, PlannedQuantity: plannedQty,
+			ActualQuantity: actualQty, UnitCost: unitCost, TotalCost: totalCost,
+		})
+	}
+	for rawID, actualQty := range actualByMaterial {
+		found := false
+		for _, bom := range boms {
+			if bom.RawMaterialID == rawID {
+				found = true
+				break
+			}
+		}
+		if !found && actualQty > 0 {
+			return result, fmt.Errorf("实际领料中包含订单 BOM 外的原材料 ID %d", rawID)
+		}
 	}
 
 	unitCost := 0.0
@@ -366,6 +499,7 @@ func produceOneProductTx(tx *sql.Tx, item productionItemRequest, productionNo, b
 		MovementType:    models.MovementProductionIn,
 		ReferenceType:   "production",
 		ReferenceNo:     productionNo,
+		OrderItemID:     item.OrderItemID,
 		OccurredAt:      occurredAt,
 		BatchNo:         batchNo,
 		Remark:          productionRemark,
@@ -376,6 +510,7 @@ func produceOneProductTx(tx *sql.Tx, item productionItemRequest, productionNo, b
 
 	result.MaterialCost = materialCost
 	result.UnitCost = unitCost
+	result.BOMUsage = usageViews
 	return result, nil
 }
 

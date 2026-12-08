@@ -119,6 +119,8 @@ function badge(level, map, value) {
 }
 
 let customerRows = [];
+let customerSearchOrder = null;
+let customerSearchTimer = null;
 
 function loadCustomers() {
     $.ajax({
@@ -187,6 +189,22 @@ function renderCustomers() {
     }
 }
 
+function applyCustomerSearch() {
+    const keyword = ($('#searchCustomer').val() || '').trim();
+    clearTimeout(customerSearchTimer);
+    customerSearchTimer = setTimeout(function () {
+        if (!keyword) {
+            customerSearchOrder = null;
+            renderCustomers();
+            return;
+        }
+        $.ajax({url:'/api/search?type=customer&limit=300&q=' + encodeURIComponent(keyword), method:'GET', success:function(results){
+            customerSearchOrder = {};
+            (results || []).forEach(function(item, index){ customerSearchOrder[String(item.id)] = index; });
+            renderCustomers();
+        }, error:function(){ customerSearchOrder = null; renderCustomers(); }});
+    }, 220);
+}
 function resetCustomerFilters() {
     $('#searchCustomer').val('');
     $('#filterType').val('');
