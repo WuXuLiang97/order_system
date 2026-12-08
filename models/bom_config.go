@@ -531,6 +531,12 @@ func defaultSeriesColors(count int) []ProductSeriesColor {
 
 // CreateProductSeriesWithProducts 创建产品系列、颜色槽位，并自动生成颜色产品。
 func CreateProductSeriesWithProducts(code, name string, colorCount, defaultInkSeriesID int, colors []ProductSeriesColor, allowedInkSeriesIDs []int, unit, packaging string, price float64, createdByUserID int) (int, []int, error) {
+	return CreateProductSeries(code, name, colorCount, defaultInkSeriesID, colors, allowedInkSeriesIDs, unit, packaging, price, true, createdByUserID)
+}
+
+// CreateProductSeries 创建产品系列配置。createProducts=false 时仅创建系列和颜色槽位，
+// 用于已有产品场景，后续通过“绑定已有产品”完成关联。
+func CreateProductSeries(code, name string, colorCount, defaultInkSeriesID int, colors []ProductSeriesColor, allowedInkSeriesIDs []int, unit, packaging string, price float64, createProducts bool, createdByUserID int) (int, []int, error) {
 	code = strings.TrimSpace(code)
 	name = strings.TrimSpace(name)
 	if code == "" {
@@ -611,21 +617,23 @@ func CreateProductSeriesWithProducts(code, name string, colorCount, defaultInkSe
 	}
 
 	productIDs := make([]int, 0, len(colors))
-	for _, color := range colors {
-		productName := code + " " + color.ColorName
-		if color.ColorName == "" {
-			productName = code + " " + color.ColorCode
+	if createProducts {
+		for _, color := range colors {
+			productName := code + " " + color.ColorName
+			if color.ColorName == "" {
+				productName = code + " " + color.ColorCode
+			}
+			res, err := tx.Exec(`INSERT INTO products (name, spec, unit, packaging, stock, avg_cost, price, product_series_id, color_code, color_name)
+				VALUES (?, '', ?, ?, 0, 0, ?, ?, ?, ?)`, productName, unit, packaging, price, seriesID, color.ColorCode, color.ColorName)
+			if err != nil {
+				return 0, nil, fmt.Errorf("生成颜色产品「%s」失败: %w", productName, err)
+			}
+			productID, err := res.LastInsertId()
+			if err != nil {
+				return 0, nil, err
+			}
+			productIDs = append(productIDs, int(productID))
 		}
-		res, err := tx.Exec(`INSERT INTO products (name, spec, unit, packaging, stock, avg_cost, price, product_series_id, color_code, color_name)
-			VALUES (?, '', ?, ?, 0, 0, ?, ?, ?, ?)`, productName, unit, packaging, price, seriesID, color.ColorCode, color.ColorName)
-		if err != nil {
-			return 0, nil, fmt.Errorf("生成颜色产品「%s」失败: %w", productName, err)
-		}
-		productID, err := res.LastInsertId()
-		if err != nil {
-			return 0, nil, err
-		}
-		productIDs = append(productIDs, int(productID))
 	}
 	if err := CaptureProductSeriesVersionTx(tx, seriesID, "create", "创建产品系列", createdByUserID); err != nil {
 		return 0, nil, err

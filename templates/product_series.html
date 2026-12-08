@@ -27,11 +27,12 @@
 <div class="col-md-2"><label class="form-label">销售单价</label><input type="number" class="form-control" id="seriesPrice" min="0" step="0.01" value="0"></div>
 <div class="col-md-2"><label class="form-label">状态</label><select class="form-select" id="seriesStatus"><option value="1">启用</option><option value="0">停用</option></select></div>
 <div class="col-md-5"><label class="form-label">允许使用的墨水系列</label><select class="form-select" id="seriesAllowedInk" multiple size="4"></select><div class="form-text">可按住 Ctrl/Command 多选；默认墨水系列会自动包含。</div></div>
+<div class="col-12" id="seriesCreateProductsWrap"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="seriesCreateProducts"><label class="form-check-label" for="seriesCreateProducts">同时生成颜色产品</label><div class="form-text">如果产品已经存在，请保持关闭；创建后使用“绑定产品”关联已有产品，避免生成重复产品。</div></div></div>
 </div>
 <hr><h6>颜色槽位</h6>
 <div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>槽位</th><th>颜色代码</th><th>颜色名称</th><th>默认单件墨水用量</th></tr></thead><tbody id="seriesColorRows"></tbody></table></div>
 </div>
-<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" id="seriesSaveButton" onclick="saveSeries()">创建并生成颜色产品</button></div>
+<div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" id="seriesSaveButton" onclick="saveSeries()">仅创建产品系列</button></div>
 </div></div></div>
 
 <div class="modal fade" id="seriesBomModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
@@ -127,7 +128,9 @@ function renderSeriesColorRows(count, items) {
 function openSeriesModal() {
     editingSeriesID = 0;
     $('#seriesModalTitle').text('新建产品系列');
-    $('#seriesSaveButton').text('创建并生成颜色产品');
+    $('#seriesSaveButton').text('仅创建产品系列');
+    $('#seriesCreateProductsWrap').show();
+    $('#seriesCreateProducts').prop('checked', false);
     $('#seriesCode,#seriesName').val('');
     $('#seriesColorCount').val('4').prop('disabled', false);
     $('#seriesDefaultInk').val('0');
@@ -145,6 +148,8 @@ function openSeriesEdit(id) {
             editingSeriesID = data.id;
             $('#seriesModalTitle').text('编辑产品系列 ' + (data.code || ''));
             $('#seriesSaveButton').text('保存修改');
+            $('#seriesCreateProductsWrap').hide();
+            $('#seriesCreateProducts').prop('checked', false);
             $('#seriesCode').val(data.code || '');
             $('#seriesName').val(data.name || '');
             $('#seriesColorCount').val(String(data.color_count || 4)).prop('disabled', true);
@@ -178,12 +183,19 @@ function saveSeries() {
         status:parseInt($('#seriesStatus').val(),10),
         allowed_ink_series_ids:allowed,
         colors:colors, unit:($('#seriesUnit').val()||'').trim(), packaging:($('#seriesPackaging').val()||'').trim(),
-        price:parseFloat($('#seriesPrice').val())||0
+        price:parseFloat($('#seriesPrice').val())||0,
+        create_products:$('#seriesCreateProducts').is(':checked')
     };
     var url = '/api/product-series/create';
     if (editingSeriesID > 0) { payload.id = editingSeriesID; url = '/api/product-series/update'; }
     $.ajax({url:url, method:'POST', contentType:'application/json', data:JSON.stringify(payload), success:function(res){
-        alert(editingSeriesID > 0 ? '产品系列已更新' : ('创建成功，已生成 ' + (res.product_ids || []).length + ' 个颜色产品'));
+        if (editingSeriesID > 0) {
+            alert('产品系列已更新');
+        } else if (res.products_created) {
+            alert('创建成功，已生成 ' + (res.product_ids || []).length + ' 个颜色产品');
+        } else {
+            alert('产品系列创建成功，未生成产品。请使用“绑定产品”关联已有产品。');
+        }
         $('#seriesModal').modal('hide');
         loadSeriesData();
     }, error:function(xhr){ alert((editingSeriesID > 0 ? '更新失败：' : '创建失败：') + xhr.responseText); }});
@@ -303,6 +315,12 @@ function saveBindProducts() {
     if (!mappings.length) { alert('请至少选择一个已有产品'); return; }
     $.ajax({url:'/api/product-series/bind-products', method:'POST', contentType:'application/json', data:JSON.stringify({product_series_id:bindSeriesID, mappings:mappings, reason:'页面绑定已有产品'}), success:function(){ alert('产品绑定成功'); $('#seriesBindModal').modal('hide'); loadSeriesData(); }, error:function(xhr){ alert('绑定失败：' + xhr.responseText); }});
 }
-$(document).ready(function(){ loadSeriesData(); loadInkSeriesData(); });
+$(document).ready(function(){
+    loadSeriesData();
+    loadInkSeriesData();
+    $('#seriesCreateProducts').on('change', function(){
+        $('#seriesSaveButton').text(this.checked ? '创建并生成颜色产品' : '仅创建产品系列');
+    });
+});
 </script>
 {{end}}

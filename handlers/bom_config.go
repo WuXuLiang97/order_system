@@ -58,20 +58,30 @@ func CreateProductSeriesAPI(w http.ResponseWriter, r *http.Request) {
 		Unit               string                      `json:"unit"`
 		Packaging          string                      `json:"packaging"`
 		Price              float64                     `json:"price"`
+		CreateProducts     *bool                       `json:"create_products"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, productIDs, err := models.CreateProductSeriesWithProducts(req.Code, req.Name, req.ColorCount, req.DefaultInkSeriesID, req.Colors, req.AllowedInkSeries, req.Unit, req.Packaging, req.Price, requestUserID(r))
+	createProducts := true
+	if req.CreateProducts != nil {
+		createProducts = *req.CreateProducts
+	}
+	id, productIDs, err := models.CreateProductSeries(req.Code, req.Name, req.ColorCount, req.DefaultInkSeriesID, req.Colors, req.AllowedInkSeries, req.Unit, req.Packaging, req.Price, createProducts, requestUserID(r))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	message := "产品系列和颜色产品创建成功"
+	if !createProducts {
+		message = "产品系列创建成功，请绑定已有产品"
+	}
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"id":          id,
-		"product_ids": productIDs,
-		"message":     "产品系列和颜色产品创建成功",
+		"id":               id,
+		"product_ids":      productIDs,
+		"products_created": createProducts,
+		"message":          message,
 	})
 }
 
