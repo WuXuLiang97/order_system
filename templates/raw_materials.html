@@ -161,7 +161,7 @@
                     <a class="btn btn-outline-primary btn-sm me-2" href="/ink-series">
                         <i class="bi bi-palette"></i> 墨水系列
                     </a>
-                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addMaterialModal">
+                    <button class="btn btn-primary btn-sm" onclick="openAddMaterialModal()">
                         <i class="bi bi-plus-circle"></i> 添加原材料
                     </button>
                     {{end}}
@@ -215,10 +215,11 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">添加原材料</h5>
+                <h5 class="modal-title" id="addMaterialModalTitle">添加原材料</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
+                <div id="addCopyHint" class="alert alert-info py-2 small d-none"></div>
                 <form id="addMaterialForm">
                     <div class="mb-3">
                         <label class="form-label">名称 <span class="text-danger">*</span></label>
@@ -555,6 +556,7 @@ function loadMaterials() {
                 var actions = '';
                 if (window.PERMS && window.PERMS['material:manage']) {
                     actions = `<div class="btn-group-sm" role="group">
+                                <button class="btn btn-info btn-sm" onclick="copyMaterial(${m.id})">复制</button>
                                 <button class="btn btn-primary btn-sm" onclick="editMaterial(${m.id})">编辑</button>
                                 <button class="btn btn-success btn-sm" onclick="showStockModal(${m.id}, 'inbound')">入库</button>
                                 <button class="btn btn-warning btn-sm" onclick="showStockModal(${m.id}, 'outbound')">出库</button>
@@ -628,6 +630,56 @@ $(document).ready(function() {
 });
 
 // 添加原材料
+function resetAddMaterialForm() {
+    $('#addMaterialForm')[0].reset();
+    $('#addCategory').val('other');
+    $('#addColorSlot').val(0);
+    $('#addStock').val(0);
+    $('#addUnit').val('个');
+    $('#addMinStock').val(10);
+    $('#addPrice').val(0);
+    addMaterialImages = [];
+    renderMaterialImagePreviews('add');
+    $('#addMaterialFile').val('');
+    $('#addCopyHint').addClass('d-none').empty();
+}
+
+function openAddMaterialModal() {
+    resetAddMaterialForm();
+    $('#addMaterialModalTitle').text('添加原材料');
+    $('#addMaterialModal').modal('show');
+    setTimeout(function(){ $('#addName').trigger('focus'); }, 250);
+}
+
+function copyMaterial(id) {
+    $.ajax({
+        url: '/api/raw-materials/get?id=' + encodeURIComponent(id),
+        method: 'GET',
+        success: function(data) {
+            resetAddMaterialForm();
+            $('#addMaterialModalTitle').text('复制原材料');
+            $('#addName').val((data.name || '') + ' - 副本');
+            $('#addSpec').val(data.spec || '');
+            $('#addCategory').val(data.material_category || 'other');
+            $('#addColorCode').val(data.color_code || '');
+            $('#addColorName').val(data.color_name || '');
+            $('#addColorSlot').val(data.color_slot || 0);
+            $('#addStock').val(0);
+            $('#addUnit').val(data.unit || '个');
+            $('#addMinStock').val(Number(data.min_stock || 0));
+            $('#addPrice').val(Number(data.price || 0));
+            addMaterialImages = Array.isArray(data.images) ? data.images.slice() : [];
+            renderMaterialImagePreviews('add');
+            $('#addCopyHint').removeClass('d-none').text('已复制「' + (data.name || '') + '」的资料。库存不会复制，请确认名称、颜色和规格后保存。');
+            $('#addMaterialModal').modal('show');
+            setTimeout(function(){ $('#addName').trigger('focus').select(); }, 250);
+        },
+        error: function(xhr) {
+            alert('复制失败: ' + xhr.responseText);
+        }
+    });
+}
+
 function addMaterial() {
     var data = {
         name: $('#addName').val().trim(),
