@@ -84,6 +84,17 @@ type BOMLine struct {
 	SourceType      string  `json:"source_type"`
 }
 
+type ProductInkBOM struct {
+	ProductID       int       `json:"product_id"`
+	ProductSeriesID int       `json:"product_series_id"`
+	ColorCode       string    `json:"color_code"`
+	ColorName       string    `json:"color_name"`
+	InkSeriesID     int       `json:"ink_series_id"`
+	InkSeriesCode   string    `json:"ink_series_code"`
+	InkSeriesName   string    `json:"ink_series_name"`
+	Items           []BOMLine `json:"items"`
+}
+
 type OrderItemBOMLine struct {
 	ID              int     `json:"id"`
 	OrderID         int     `json:"order_id"`
@@ -307,6 +318,9 @@ func EnsureBOMConfiguration() error {
 	if err := migrateBlackColorCodeAndSlot(); err != nil {
 		return err
 	}
+	if err := migrateIndependentInkFromProductBOM(); err != nil {
+		return err
+	}
 	return backfillBOMVersions()
 }
 
@@ -455,6 +469,49 @@ func reorderBlackColorFirstTx(tx *sql.Tx, table, groupColumn string) error {
 		}
 	}
 	return nil
+}
+
+const productBOMInkSeparationMigration = "product_bom_ink_separation_v1"
+
+// migrateIndependentInkFromProductBOM 清理历史专属 BOM 和公共 BOM 中
+// 与系列自动墨水重复的墨水行。历史订单快照不修改。
+func migrateIndependentInkFromProductBOM() error {
+	var count int
+	if err := DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE migration_name = ?`, productBOMInkSeparationMigration).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE psbi FROM product_series_bom_items psbi
+		JOIN product_series ps ON ps.id = psbi.product_series_id
+		JOIN raw_materials rm ON rm.id = psbi.raw_material_id
+		WHERE ps.default_ink_series_id > 0
+		  AND (rm.material_category = 'ink' OR EXISTS (
+			SELECT 1 FROM ink_series_colors isc WHERE isc.raw_material_id = psbi.raw_material_id
+		  ))`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE pb FROM product_bom pb
+		JOIN products p ON p.id = pb.product_id
+		JOIN product_series ps ON ps.id = p.product_series_id
+		JOIN raw_materials rm ON rm.id = pb.raw_material_id
+		WHERE ps.default_ink_series_id > 0
+		  AND p.color_code <> ''
+		  AND (rm.material_category = 'ink' OR EXISTS (
+			SELECT 1 FROM ink_series_colors isc WHERE isc.raw_material_id = pb.raw_material_id
+		  ))`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO schema_migrations (migration_name) VALUES (?)`, productBOMInkSeparationMigration); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func defaultSeriesColors(count int) []ProductSeriesColor {
@@ -793,6 +850,9 @@ func ReplaceProductSeriesCommonBOM(seriesID int, items []BOMInputItem, userID in
 		return err
 	}
 	defer tx.Rollback()
+	if err := validateNoInkMaterials(tx, items); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM product_series_bom_items WHERE product_series_id = ?`, seriesID); err != nil {
 		return err
 	}
@@ -813,6 +873,71 @@ func ReplaceProductSeriesCommonBOM(seriesID int, items []BOMInputItem, userID in
 		return err
 	}
 	return tx.Commit()
+}
+
+func isInkMaterial(q queryer, rawMaterialID int) (bool, string, error) {
+	var name string
+	var count int
+	if err := q.QueryRow(`SELECT rm.name,
+		CASE WHEN rm.material_category = 'ink' OR EXISTS (
+			SELECT 1 FROM ink_series_colors isc WHERE isc.raw_material_id = rm.id
+		) THEN 1 ELSE 0 END
+		FROM raw_materials rm WHERE rm.id = ?`, rawMaterialID).Scan(&name, &count); err != nil {
+		if err == sql.ErrNoRows {
+			return false, "", fmt.Errorf("原材料 ID %d 不存在", rawMaterialID)
+		}
+		return false, "", err
+	}
+	return count > 0, name, nil
+}
+
+func validateNoInkMaterials(q queryer, items []BOMInputItem) error {
+	for _, item := range items {
+		ink, name, err := isInkMaterial(q, item.RawMaterialID)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(item.ComponentRole) == "ink" || ink {
+			return fmt.Errorf("墨水原材料「%s」不能加入产品系列公共 BOM，请在墨水系列中按颜色配置", name)
+		}
+	}
+	return nil
+}
+
+// ValidateProductSpecificBOMInput 防止产品专属 BOM 重复添加系列自动墨水。
+func ValidateProductSpecificBOMInput(productSeriesID int, colorCode string, rawMaterialIDs []int) error {
+	if productSeriesID <= 0 || strings.TrimSpace(colorCode) == "" || len(rawMaterialIDs) == 0 {
+		return nil
+	}
+	var defaultInkSeriesID int
+	if err := DB.QueryRow(`SELECT COALESCE(default_ink_series_id, 0) FROM product_series WHERE id = ?`, productSeriesID).
+		Scan(&defaultInkSeriesID); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("产品系列不存在")
+		}
+		return err
+	}
+	if defaultInkSeriesID <= 0 {
+		return nil
+	}
+	seen := make(map[int]bool)
+	for _, rawMaterialID := range rawMaterialIDs {
+		if rawMaterialID <= 0 {
+			continue
+		}
+		if seen[rawMaterialID] {
+			return fmt.Errorf("产品专属 BOM 中存在重复原材料")
+		}
+		seen[rawMaterialID] = true
+		ink, name, err := isInkMaterial(DB, rawMaterialID)
+		if err != nil {
+			return err
+		}
+		if ink {
+			return fmt.Errorf("产品已通过产品系列自动解析墨水，产品专属 BOM 不能重复添加「%s」；请在产品系列/墨水系列中维护墨水", name)
+		}
+	}
+	return nil
 }
 
 func roleForCategory(category string) string {
@@ -853,46 +978,122 @@ func findInkSeriesColor(q queryer, inkSeriesID int, colorCode string, colorSlot 
 	return rawID, code, name, slot, nil
 }
 
+// applyInkMaterialLine 根据原材料分类和墨水系列映射识别墨水行。
+// 存量原材料的 material_category 可能仍是 other，因此不能只依赖分类字段。
+func applyInkMaterialLine(q queryer, line *BOMLine, category string) error {
+	if line.ComponentRole == "" {
+		line.ComponentRole = roleForCategory(category)
+	}
+	var colorCode, colorName string
+	var colorSlot int
+	err := q.QueryRow(`SELECT color_code, color_name, slot_no
+		FROM ink_series_colors WHERE raw_material_id = ? ORDER BY id LIMIT 1`, line.RawMaterialID).
+		Scan(&colorCode, &colorName, &colorSlot)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	line.ComponentRole = "ink"
+	if line.ColorCode == "" {
+		line.ColorCode = colorCode
+	}
+	if line.ColorName == "" {
+		line.ColorName = colorName
+	}
+	if line.ColorSlot <= 0 {
+		line.ColorSlot = colorSlot
+	}
+	return nil
+}
+
+// GetProductInkBOM 返回产品当前墨水系列和颜色自动解析出的墨水 BOM。
+func GetProductInkBOM(productID, inkSeriesID int) (*ProductInkBOM, error) {
+	return getProductInkBOM(DB, productID, inkSeriesID)
+}
+
+func getProductInkBOM(q queryer, productID, inkSeriesID int) (*ProductInkBOM, error) {
+	result := &ProductInkBOM{ProductID: productID}
+	var defaultInkSeriesID int
+	if err := q.QueryRow(`SELECT COALESCE(p.product_series_id, 0), COALESCE(p.color_code, ''), COALESCE(p.color_name, ''),
+		COALESCE(ps.default_ink_series_id, 0)
+		FROM products p LEFT JOIN product_series ps ON ps.id = p.product_series_id
+		WHERE p.id = ?`, productID).
+		Scan(&result.ProductSeriesID, &result.ColorCode, &result.ColorName, &defaultInkSeriesID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("产品不存在")
+		}
+		return nil, err
+	}
+
+	result.InkSeriesID = inkSeriesID
+	if result.InkSeriesID <= 0 {
+		result.InkSeriesID = defaultInkSeriesID
+	}
+	if result.InkSeriesID > 0 {
+		var status int
+		if err := q.QueryRow(`SELECT code, name, status FROM ink_series WHERE id = ?`, result.InkSeriesID).
+			Scan(&result.InkSeriesCode, &result.InkSeriesName, &status); err != nil {
+			if err == sql.ErrNoRows {
+				return nil, fmt.Errorf("墨水系列不存在")
+			}
+			return nil, err
+		}
+		if status != 1 {
+			return nil, fmt.Errorf("墨水系列已停用，不能用于产品 BOM")
+		}
+		if result.ProductSeriesID > 0 {
+			var allowed int
+			if err := q.QueryRow(`SELECT COUNT(*) FROM product_series_ink_series WHERE product_series_id = ? AND ink_series_id = ?`,
+				result.ProductSeriesID, result.InkSeriesID).Scan(&allowed); err != nil {
+				return nil, err
+			}
+			if allowed == 0 {
+				return nil, fmt.Errorf("该墨水系列未加入当前产品系列的允许列表")
+			}
+		}
+	}
+	if result.ProductSeriesID <= 0 || result.ColorCode == "" || result.InkSeriesID <= 0 {
+		return result, nil
+	}
+
+	var defaultQty float64
+	if err := q.QueryRow(`SELECT default_quantity FROM product_series_colors
+		WHERE product_series_id = ? AND color_code = ?`, result.ProductSeriesID, result.ColorCode).Scan(&defaultQty); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("产品颜色「%s」未在产品系列中配置", result.ColorCode)
+		}
+		return nil, err
+	}
+	if defaultQty <= 0 {
+		return nil, fmt.Errorf("产品颜色「%s」的默认墨水用量必须大于 0", result.ColorCode)
+	}
+	rawID, mappedCode, mappedName, mappedSlot, err := findInkSeriesColor(q, result.InkSeriesID, result.ColorCode, 0)
+	if err != nil {
+		return nil, fmt.Errorf("产品颜色「%s」无法匹配墨水系列 %s: %w", result.ColorCode, result.InkSeriesCode, err)
+	}
+	line := BOMLine{
+		RawMaterialID: rawID, Quantity: defaultQty, ComponentRole: "ink",
+		ColorCode: mappedCode, ColorName: mappedName, ColorSlot: mappedSlot, SourceType: "ink_series",
+	}
+	if err := fillRawMaterialLine(q, &line); err != nil {
+		return nil, err
+	}
+	result.Items = []BOMLine{line}
+	return result, nil
+}
+
 // ResolveProductBOMTx 按产品、产品系列公共 BOM 和实际墨水系列解析最终 BOM。
 func ResolveProductBOMTx(q queryer, productID, inkSeriesID int) ([]BOMLine, int, error) {
-	var seriesID, defaultInkSeriesID int
-	var colorCode, colorName string
-	err := q.QueryRow(`SELECT p.product_series_id, COALESCE(ps.default_ink_series_id, 0), COALESCE(p.color_code, ''), COALESCE(p.color_name, '')
-		FROM products p LEFT JOIN product_series ps ON ps.id = p.product_series_id WHERE p.id = ?`, productID).
-		Scan(&seriesID, &defaultInkSeriesID, &colorCode, &colorName)
+	inkBOM, err := getProductInkBOM(q, productID, inkSeriesID)
 	if err != nil {
 		return nil, 0, err
 	}
-	resolvedInkSeriesID := inkSeriesID
-	if resolvedInkSeriesID <= 0 {
-		resolvedInkSeriesID = defaultInkSeriesID
-	}
-	if resolvedInkSeriesID > 0 {
-		var inkStatus int
-		if err := q.QueryRow(`SELECT status FROM ink_series WHERE id = ?`, resolvedInkSeriesID).Scan(&inkStatus); err != nil {
-			if err == sql.ErrNoRows {
-				return nil, 0, fmt.Errorf("墨水系列不存在")
-			}
-			return nil, 0, err
-		}
-		if inkStatus != 1 {
-			return nil, 0, fmt.Errorf("墨水系列已停用，不能用于新订单")
-		}
-		if seriesID > 0 {
-			var allowed int
-			if err := q.QueryRow(`SELECT COUNT(*) FROM product_series_ink_series WHERE product_series_id = ? AND ink_series_id = ?`,
-				seriesID, resolvedInkSeriesID).Scan(&allowed); err != nil {
-				return nil, 0, err
-			}
-			if allowed == 0 {
-				return nil, 0, fmt.Errorf("该墨水系列未加入当前产品系列的允许列表")
-			}
-		}
-	}
 
 	lines := make(map[int]BOMLine)
-	if seriesID > 0 {
-		common, err := seriesCommonBOMTx(q, seriesID)
+	if inkBOM.ProductSeriesID > 0 {
+		common, err := seriesCommonBOMTx(q, inkBOM.ProductSeriesID)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -908,29 +1109,16 @@ func ResolveProductBOMTx(q queryer, productID, inkSeriesID int) ([]BOMLine, int,
 		lines[line.RawMaterialID] = line
 	}
 
-	hasInkLine := false
-	for _, line := range lines {
-		if line.ComponentRole == "ink" {
-			hasInkLine = true
-			break
+	// 产品系列颜色已有自动墨水时，自动墨水是唯一来源。
+	// 清除历史专属 BOM 中误加的墨水行，避免同一产品重复耗用两份墨水。
+	if len(inkBOM.Items) > 0 {
+		for rawID, line := range lines {
+			if strings.TrimSpace(line.ComponentRole) == "ink" {
+				delete(lines, rawID)
+			}
 		}
-	}
-	if !hasInkLine && resolvedInkSeriesID > 0 && seriesID > 0 && colorCode != "" {
-		var defaultQty float64
-		if err := q.QueryRow(`SELECT default_quantity FROM product_series_colors WHERE product_series_id = ? AND color_code = ?`,
-			seriesID, colorCode).Scan(&defaultQty); err == nil && defaultQty > 0 {
-			rawID, mappedCode, mappedName, mappedSlot, err := findInkSeriesColor(q, resolvedInkSeriesID, colorCode, 0)
-			if err != nil {
-				return nil, 0, fmt.Errorf("产品颜色「%s」无法匹配墨水系列 %d: %w", colorCode, resolvedInkSeriesID, err)
-			}
-			line := BOMLine{
-				RawMaterialID: rawID, Quantity: defaultQty, ComponentRole: "ink",
-				ColorCode: mappedCode, ColorName: mappedName, ColorSlot: mappedSlot, SourceType: "ink_series",
-			}
-			if err := fillRawMaterialLine(q, &line); err != nil {
-				return nil, 0, err
-			}
-			lines[rawID] = line
+		for _, line := range inkBOM.Items {
+			lines[line.RawMaterialID] = line
 		}
 	}
 
@@ -941,13 +1129,13 @@ func ResolveProductBOMTx(q queryer, productID, inkSeriesID int) ([]BOMLine, int,
 			role = "common"
 		}
 		if line.ColorCode == "" && role == "ink" {
-			line.ColorCode = colorCode
-			line.ColorName = colorName
+			line.ColorCode = inkBOM.ColorCode
+			line.ColorName = inkBOM.ColorName
 		}
-		if role == "ink" && resolvedInkSeriesID > 0 {
-			rawID, mappedCode, mappedName, mappedSlot, err := findInkSeriesColor(q, resolvedInkSeriesID, line.ColorCode, line.ColorSlot)
+		if role == "ink" && inkBOM.InkSeriesID > 0 && line.SourceType != "ink_series" {
+			rawID, mappedCode, mappedName, mappedSlot, err := findInkSeriesColor(q, inkBOM.InkSeriesID, line.ColorCode, line.ColorSlot)
 			if err != nil {
-				return nil, 0, fmt.Errorf("产品颜色「%s」无法匹配墨水系列 %d: %w", line.ColorCode, resolvedInkSeriesID, err)
+				return nil, 0, fmt.Errorf("产品颜色「%s」无法匹配墨水系列 %s: %w", line.ColorCode, inkBOM.InkSeriesCode, err)
 			}
 			line.RawMaterialID = rawID
 			line.ColorCode = mappedCode
@@ -960,7 +1148,7 @@ func ResolveProductBOMTx(q queryer, productID, inkSeriesID int) ([]BOMLine, int,
 		}
 		result = append(result, line)
 	}
-	return result, resolvedInkSeriesID, nil
+	return result, inkBOM.InkSeriesID, nil
 }
 
 func seriesCommonBOMTx(q queryer, seriesID int) ([]BOMLine, error) {
@@ -980,8 +1168,8 @@ func seriesCommonBOMTx(q queryer, seriesID int) ([]BOMLine, error) {
 			&line.Quantity, &line.ComponentRole, &line.ColorCode, &line.ColorName, &line.ColorSlot, &category); err != nil {
 			return nil, err
 		}
-		if line.ComponentRole == "" {
-			line.ComponentRole = roleForCategory(category)
+		if err := applyInkMaterialLine(q, &line, category); err != nil {
+			return nil, err
 		}
 		line.SourceType = "series"
 		result = append(result, line)
@@ -1006,7 +1194,9 @@ func productBOMLinesTx(q queryer, productID int) ([]BOMLine, error) {
 			&line.Quantity, &category, &line.ColorCode, &line.ColorName, &line.ColorSlot); err != nil {
 			return nil, err
 		}
-		line.ComponentRole = roleForCategory(category)
+		if err := applyInkMaterialLine(q, &line, category); err != nil {
+			return nil, err
+		}
 		line.SourceType = "product"
 		result = append(result, line)
 	}
@@ -1047,6 +1237,9 @@ func NormalizeCustomBOMTx(q queryer, productID, inkSeriesID int, items []BOMInpu
 			RawMaterialID: item.RawMaterialID, RawMaterialName: name, Spec: spec, Unit: unit,
 			Quantity: item.Quantity, ComponentRole: role, ColorCode: colorCode, ColorName: colorName,
 			ColorSlot: colorSlot, SourceType: BOMSourceCustom,
+		}
+		if err := applyInkMaterialLine(q, &line, category); err != nil {
+			return nil, err
 		}
 		if old, ok := merged[item.RawMaterialID]; ok {
 			old.Quantity += line.Quantity

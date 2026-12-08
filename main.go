@@ -98,6 +98,7 @@ func main() {
 	http.HandleFunc("/api/ink-series/delete", handlers.RequirePermission(handlers.PermMaterialManage, handlers.DeleteInkSeriesAPI))
 	http.HandleFunc("/api/ink-series/batch-replace", handlers.RequirePermission(handlers.PermProductManage, handlers.BatchReplaceInkSeriesAPI))
 	http.HandleFunc("/api/products/bom-preview", handlers.RequireAnyPermission(handlers.PermProductView, handlers.PermOrderViewAll, handlers.PermOrderViewOwn)(handlers.PreviewProductBOMAPI))
+	http.HandleFunc("/api/products/ink-bom", handlers.RequireAnyPermission(handlers.PermProductView, handlers.PermOrderViewAll, handlers.PermOrderViewOwn)(handlers.GetProductInkBOMAPI))
 	http.HandleFunc("/api/orders/item-bom", handlers.RequireAnyPermission(handlers.PermOrderViewOwn, handlers.PermOrderViewAll)(handlers.GetOrderItemBOMAPI))
 	http.HandleFunc("/api/orders/item-bom/versions", handlers.RequireAnyPermission(handlers.PermOrderViewOwn, handlers.PermOrderViewAll)(handlers.GetOrderItemBOMVersionsAPI))
 	http.HandleFunc("/api/orders/item-bom/preview", handlers.RequireAnyPermission(handlers.PermOrderEditOwn, handlers.PermOrderEditAll)(handlers.PreviewOrderItemBOMRevisionAPI))

@@ -130,6 +130,14 @@ func AddProduct(w http.ResponseWriter, r *http.Request) {
 	if req.Price < 0 {
 		req.Price = 0
 	}
+	rawMaterialIDs := make([]int, len(req.BOM))
+	for i, item := range req.BOM {
+		rawMaterialIDs[i] = item.RawMaterialID
+	}
+	if err := models.ValidateProductSpecificBOMInput(req.ProductSeriesID, req.ColorCode, rawMaterialIDs); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	id, err := models.AddProductWithConfig(req.Name, req.Spec, req.Unit, req.Packaging, req.Stock, req.Price, req.ProductSeriesID, req.ColorCode, req.ColorName)
 	if err != nil {
@@ -196,6 +204,14 @@ func UpdateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Price < 0 {
 		http.Error(w, "Price cannot be negative", http.StatusBadRequest)
+		return
+	}
+	rawMaterialIDs := make([]int, len(req.BOM))
+	for i, item := range req.BOM {
+		rawMaterialIDs[i] = item.RawMaterialID
+	}
+	if err := models.ValidateProductSpecificBOMInput(req.ProductSeriesID, req.ColorCode, rawMaterialIDs); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

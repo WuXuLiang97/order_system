@@ -95,7 +95,7 @@
                 <div class="editor-section-header">
                     <div>
                         <h5><i class="bi bi-collection"></i> 系列公共 BOM</h5>
-                        <div class="small text-muted mt-1">来自产品系列的共享材料，会自动带入该颜色产品的完整 BOM，只读不可在此修改。</div>
+                        <div class="small text-muted mt-1">这里展示产品系列的包装和通用材料；墨水不在这里，由下方“系列墨水 BOM”按颜色和墨水系列自动解析。</div>
                     </div>
                     <span class="badge rounded-pill text-bg-light border" id="productCommonBOMCount">共 0 项</span>
                 </div>
@@ -111,11 +111,30 @@
             </section>
 
 
+            <section class="editor-section" id="product-ink-bom">
+                <div class="editor-section-header">
+                    <div>
+                        <h5><i class="bi bi-droplet-half"></i> 系列墨水 BOM（自动解析）</h5>
+                        <div class="small text-muted mt-1">根据产品颜色和产品系列默认墨水系列自动匹配，本产品只消耗这里的一行墨水。</div>
+                    </div>
+                    <span class="badge rounded-pill text-bg-light border" id="productInkBOMCount">共 0 项</span>
+                </div>
+                <div class="editor-section-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead><tr><th>墨水系列</th><th>产品颜色</th><th>原材料</th><th>规格</th><th>单件用量</th><th>单位</th></tr></thead>
+                            <tbody id="productInkBOMRows"></tbody>
+                        </table>
+                    </div>
+                    <div class="small text-muted mt-2" id="productInkBOMStatus">保存产品并关联产品系列后，这里会显示自动墨水。</div>
+                </div>
+            </section>
+
             <section class="editor-section" id="product-bom">
                 <div class="editor-section-header">
                     <div>
                         <h5><i class="bi bi-diagram-3"></i> 产品专属 BOM</h5>
-                        <div class="small text-muted mt-1">这里只维护该产品额外或专用的材料；系列公共 BOM 已在上一区展示。</div>
+                        <div class="small text-muted mt-1">这里只维护该产品额外或专用的材料；公共 BOM 和自动墨水 BOM 已在上方展示，请勿重复添加。</div>
                     </div>
                     <span class="badge rounded-pill text-bg-light border" id="productBOMVisibleCount">共 0 项</span>
                 </div>
@@ -169,6 +188,51 @@ var productMaterialAutocomplete = null;
 var productEditorIsEdit = false;
 var productEditorSeries = [];
 var productEditorCommonBOM = [];
+var productEditorInkBOM = {};
+
+function renderProductInkBOM(data) {
+    data = data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    productEditorInkBOM = data;
+    var tbody = $('#productInkBOMRows').empty();
+    $('#productInkBOMCount').text('共 ' + items.length + ' 项');
+    if (!items.length) {
+        tbody.html('<tr><td colspan="6" class="text-center text-muted">暂无自动墨水 BOM</td></tr>');
+        if (!data.product_id) {
+            $('#productInkBOMStatus').text('保存产品并关联产品系列后，这里会显示自动墨水。');
+        } else if (!data.ink_series_id) {
+            $('#productInkBOMStatus').text('当前产品系列未设置默认墨水系列，订单创建时需要选择实际墨水系列。');
+        } else if (!data.color_code) {
+            $('#productInkBOMStatus').text('产品尚未设置颜色代码，无法自动匹配墨水原材料。');
+        } else {
+            $('#productInkBOMStatus').text('未解析到自动墨水，请检查产品系列颜色和墨水系列颜色映射。');
+        }
+        return;
+    }
+    var inkSeriesLabel = (data.ink_series_code || '') + (data.ink_series_name ? ' - ' + data.ink_series_name : '');
+    var colorLabel = (data.color_code || '') + (data.color_name ? ' - ' + data.color_name : '');
+    items.forEach(function(item) {
+        tbody.append('<tr><td>' + productEscape(inkSeriesLabel || ('墨水系列#' + data.ink_series_id)) + '</td><td>' + productEscape(colorLabel || '-') + '</td><td>' + productEscape(item.raw_material_name || ('原材料#' + item.raw_material_id)) + '</td><td>' + productEscape(item.spec || '-') + '</td><td>' + productEscape(item.quantity) + '</td><td>' + productEscape(item.unit || '-') + '</td></tr>');
+    });
+    $('#productInkBOMStatus').text('当前按默认墨水系列预览；创建订单选择其他允许的墨水系列时，系统会按对应颜色自动替换原材料。');
+}
+
+function loadProductInkBOM(productID) {
+    productID = parseInt(productID, 10) || 0;
+    if (!productID) {
+        renderProductInkBOM({});
+        return;
+    }
+    $.ajax({
+        url: '/api/products/ink-bom?product_id=' + encodeURIComponent(productID),
+        method: 'GET',
+        success: function(data) { renderProductInkBOM(data || {}); },
+        error: function(xhr) {
+            renderProductInkBOM({ product_id: productID });
+            $('#productInkBOMStatus').html('<span class="text-danger">自动墨水 BOM 加载失败：' + productEscape(EntityEditor.parseJSONResponse(xhr, '请求失败')) + '</span>');
+        }
+    });
+}
 
 function renderProductCommonBOM(items) {
     productEditorCommonBOM = Array.isArray(items) ? items : [];
@@ -389,6 +453,7 @@ function loadProductForEdit(id) {
             $('#productColorCode').val(data.color_code || '');
             $('#productColorName').val(data.color_name || '');
             loadProductCommonBOM(data.product_series_id || 0);
+            loadProductInkBOM(data.id || id);
             $('#productBOMRows').empty();
             var bom = Array.isArray(data.bom) ? data.bom : [];
             if (!bom.length) addProductBOMRow();
@@ -414,6 +479,7 @@ $(document).ready(function () {
         if (productEditorIsEdit) {
             loadProductForEdit(EntityEditor.entityID('id'));
         } else {
+            renderProductInkBOM({});
             loadProductEditorMaterials();
             addProductBOMRow();
             EntityEditor.markClean();

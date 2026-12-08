@@ -218,6 +218,25 @@ func PreviewProductBOMAPI(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func GetProductInkBOMAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	productID, _ := strconv.Atoi(r.URL.Query().Get("product_id"))
+	inkSeriesID, _ := strconv.Atoi(r.URL.Query().Get("ink_series_id"))
+	if productID <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "产品ID无效")
+		return
+	}
+	result, err := models.GetProductInkBOM(productID, inkSeriesID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func GetOrderItemBOMAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
