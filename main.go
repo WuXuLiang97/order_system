@@ -66,6 +66,11 @@ func main() {
 		http.ServeFile(w, r, "templates/Packing_List.html")
 	})
 
+	// 瓶子装箱模拟器（独立页面，无需登录）
+	http.HandleFunc("/bottling-simulator", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "templates/Bottling_Simulator.html")
+	})
+
 	// 用户管理页面（仅管理员）
 	http.HandleFunc("/users", handlers.RequirePermission(handlers.PermUserManage, page("templates/layout.html", "templates/users.html")))
 

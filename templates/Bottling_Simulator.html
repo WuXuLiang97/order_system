@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>瓶子装箱模拟器 · 自定义瓶型</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    body { background: #f3f5f9; margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+    .card { background: white; max-width: 1120px; width: 100%; border-radius: 28px; box-shadow: 0 15px 35px rgba(0,0,0,0.08), 0 5px 12px rgba(0,0,0,0.05); padding: 30px 35px; }
+    h1 { font-size: 1.9rem; font-weight: 600; margin: 0 0 8px 0; color: #1e293b; display: flex; align-items: center; gap: 10px; }
+    .subhead { color: #64748b; margin-bottom: 28px; border-left: 4px solid #3b82f6; padding-left: 16px; font-weight: 400; font-size: 1rem; }
+    .box-inputs { background: #eef2ff; border-radius: 16px; padding: 16px 20px; margin-bottom: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; border: 1px solid #c7d2fe; }
+    .box-inputs label { font-weight: 600; color: #1e3a8a; font-size: 0.95rem; }
+    .box-inputs input { width: 90px; padding: 8px 10px; border: 1px solid #c7d2fe; border-radius: 10px; font-size: 0.95rem; font-weight: 500; color: #0f172a; text-align: right; outline: none; background: white; }
+    .box-inputs input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.15); }
+    .box-inputs .unit { color: #64748b; font-size: 0.85rem; font-weight: 400; margin-left: 4px; }
+
+    .bottle-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .toolbar-title { color: #0f172a; font-weight: 650; font-size: 1.05rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+    .toolbar-hint { color: #64748b; font-size: 0.82rem; font-weight: 400; }
+    .btn-add-type { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 100px; padding: 9px 16px; font-size: 0.92rem; font-weight: 600; cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+    .btn-add-type:hover { background: #dbeafe; border-color: #93c5fd; transform: translateY(-1px); }
+    .bottle-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 18px; margin-bottom: 4px; }
+    @media (max-width: 700px) { .card { padding: 22px; } .bottle-toolbar { align-items: flex-start; flex-direction: column; } }
+    .bottle-card { background: #fafcff; border-radius: 20px; padding: 20px 20px 18px; border: 1px solid #e2e8f0; box-shadow: 0 2px 8px rgba(0,0,0,0.02); }
+    .bottle-header { display: flex; align-items: center; gap: 9px; font-weight: 600; color: #0f172a; margin-bottom: 16px; font-size: 1.05rem; }
+    .type-dot { display: inline-block; width: 14px; height: 14px; flex: 0 0 14px; border-radius: 50%; border: 2px solid; }
+    .type-name { min-width: 0; flex: 1; border: 1px solid transparent; background: transparent; border-radius: 8px; padding: 5px 7px; color: #0f172a; font-size: 1.02rem; font-weight: 650; outline: none; }
+    .type-name:hover, .type-name:focus { border-color: #cbd5e1; background: white; }
+    .delete-type { border: 1px solid #fecaca; background: #fff5f5; color: #b91c1c; border-radius: 9px; padding: 6px 9px; cursor: pointer; font-size: 0.82rem; font-weight: 600; transition: all 0.15s; }
+    .delete-type:hover:not(:disabled) { background: #fee2e2; border-color: #fca5a5; }
+    .delete-type:disabled { opacity: 0; pointer-events: none; }
+    .field { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 12px; }
+    .field:last-child { margin-bottom: 0; }
+    .field label { color: #334155; font-size: 0.93rem; font-weight: 500; white-space: nowrap; }
+    .field input { width: 110px; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 11px; font-size: 0.95rem; font-weight: 500; color: #0f172a; background: white; text-align: right; outline: none; }
+    .field input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.15); }
+    .field input::-webkit-outer-spin-button, .field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .field input[type="number"] { -moz-appearance: textfield; }
+
+    .actions { display: flex; gap: 14px; margin-top: 24px; align-items: center; flex-wrap: wrap; }
+    .btn { background: #2563eb; border: none; color: white; font-weight: 600; padding: 14px 28px; border-radius: 100px; font-size: 1rem; cursor: pointer; transition: all 0.15s; box-shadow: 0 8px 18px -6px rgba(37,99,235,0.35); border: 1px solid #3b82f6; flex: 1; min-width: 180px; }
+    .btn:hover { background: #1d4ed8; box-shadow: 0 10px 22px -6px rgba(37,99,235,0.5); transform: translateY(-1px); }
+    .btn:active { transform: translateY(1px); box-shadow: 0 4px 10px -4px #2563eb; }
+    .btn-secondary { background: white; color: #1e293b; border: 1px solid #cbd5e1; box-shadow: none; flex: 0.4; min-width: 120px; font-weight: 500; }
+    .btn-secondary:hover { background: #f8fafc; box-shadow: 0 4px 12px rgba(0,0,0,0.02); border-color: #94a3b8; }
+
+    .result-panel { margin-top: 30px; background: #f8fafc; border-radius: 20px; padding: 22px 26px; border: 1px solid #e2e8f0; }
+    .result-title { font-weight: 600; color: #0f172a; font-size: 1.1rem; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+    .placement-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; padding: 10px 0; border-bottom: 1px dashed #d1d9e6; }
+    .placement-row:last-child { border-bottom: none; }
+    .placement-label { font-weight: 500; color: #334155; min-width: 130px; }
+    .placement-value { font-weight: 600; color: #0f172a; background: #e9eef8; padding: 3px 12px; border-radius: 40px; font-size: 0.9rem; }
+    .type-chip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid rgba(15,23,42,0.25); vertical-align: -1px; }
+    .badge { display: inline-block; background: #dcfce7; color: #166534; font-weight: 600; padding: 4px 14px; border-radius: 40px; font-size: 0.85rem; }
+    .badge.fail { background: #fee2e2; color: #b91c1c; }
+    .note { font-size: 0.85rem; color: #64748b; margin-top: 16px; background: #ffffffd8; padding: 10px 14px; border-radius: 14px; border: 1px solid #e2e8f0; }
+    .note strong { color: #334155; }
+
+    .canvas-wrapper { margin-top: 24px; background: #f8fafc; border-radius: 20px; padding: 18px; border: 1px solid #e2e8f0; display: flex; flex-direction: column; align-items: center; }
+    .canvas-title { font-weight: 600; color: #0f172a; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; align-self: flex-start; }
+    .canvas-container { position: relative; display: flex; justify-content: center; width: 100%; overflow-x: auto; padding: 10px 0; }
+    canvas { border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.08); background: white; border: 1px solid #d1d9e6; max-width: 100%; height: auto; }
+    .legend { display: flex; gap: 18px; margin-top: 14px; flex-wrap: wrap; justify-content: center; }
+    .legend-item { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: #334155; font-weight: 500; }
+    .legend-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid; }
+    .legend-dot.box { background: transparent; border: 2px dashed #94a3b8; border-radius: 4px; width: 18px; height: 18px; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1><span>🧃</span> 瓶子装箱模拟器</h1>
+  <div class="subhead">可自定义箱子尺寸 · 瓶型可自由增加或删除 · 极限紧凑排放 + 俯视图</div>
+
+  <div class="box-inputs">
+    <label>📦 箱子内尺寸</label>
+    <div><input type="number" id="boxW" value="445" min="10" step="1"> <span class="unit">mm 长</span></div>
+    <div><input type="number" id="boxD" value="445" min="10" step="1"> <span class="unit">mm 宽</span></div>
+    <div><input type="number" id="boxH" value="165" min="10" step="1"> <span class="unit">mm 高</span></div>
+  </div>
+
+  <div class="bottle-toolbar">
+    <div class="toolbar-title">🧴 瓶型配置 <span class="toolbar-hint">可增加/删除瓶型，排布按列表顺序</span></div>
+    <button type="button" class="btn-add-type" id="addTypeBtn">＋ 新增瓶型</button>
+  </div>
+  <div class="bottle-grid" id="bottleGrid"></div>
+
+  <div class="actions">
+    <button class="btn" id="checkBtn">🔍 检查能否放下</button>
+    <button class="btn btn-secondary" id="resetBtn">重置默认</button>
+  </div>
+
+  <div class="result-panel">
+    <div class="result-title">📋 装箱结果</div>
+    <div id="resultContent">
+      <div class="placement-row"><span class="placement-label">等待计算</span><span class="placement-value">点击按钮查看结果</span></div>
+    </div>
+    <div class="note" id="noteMsg">⚠️ 假设：瓶子直立、不叠放、瓶间留 1 mm 间隙；箱子上下需留缓冲。</div>
+  </div>
+
+  <div class="canvas-wrapper">
+    <div class="canvas-title" id="canvasTitle">🗺️ 俯视图（箱子内部 445 × 445 mm）</div>
+    <div class="canvas-container"><canvas id="topViewCanvas" width="600" height="600"></canvas></div>
+    <div class="legend" id="legend"></div>
+  </div>
+</div>
+
+<script>
+  (function() {
+    'use strict';
+
+    const GAP = 1;
+    const MARGIN_TOP_BOTTOM = 5;
+    const STEP = 0.5;
+    const EPS = 0.3;
+
+    const COLOR_PALETTE = [
+      { fill: '#3b82f6', stroke: '#1e40af' },
+      { fill: '#f59e0b', stroke: '#b45309' },
+      { fill: '#10b981', stroke: '#047857' },
+      { fill: '#ef4444', stroke: '#b91c1c' },
+      { fill: '#8b5cf6', stroke: '#6d28d9' },
+      { fill: '#06b6d4', stroke: '#0e7490' },
+      { fill: '#ec4899', stroke: '#be185d' },
+      { fill: '#84cc16', stroke: '#4d7c0f' },
+      { fill: '#f97316', stroke: '#c2410c' },
+      { fill: '#6366f1', stroke: '#4338ca' },
+      { fill: '#14b8a6', stroke: '#0f766e' },
+      { fill: '#a855f7', stroke: '#7e22ce' }
+    ];
+
+    const boxWInput = document.getElementById('boxW');
+    const boxDInput = document.getElementById('boxD');
+    const boxHInput = document.getElementById('boxH');
+    const bottleGrid = document.getElementById('bottleGrid');
+    const addTypeBtn = document.getElementById('addTypeBtn');
+    const resultContent = document.getElementById('resultContent');
+    const noteMsg = document.getElementById('noteMsg');
+    const canvas = document.getElementById('topViewCanvas');
+    const ctx = canvas.getContext('2d');
+    const canvasTitle = document.getElementById('canvasTitle');
+    const legend = document.getElementById('legend');
+
+    let nextTypeId = 1;
+    let bottleTypes = [];
+
+    function typeLabel(index) {
+      let label = '';
+      let n = index + 1;
+      while (n > 0) {
+        n -= 1;
+        label = String.fromCharCode(65 + (n % 26)) + label;
+        n = Math.floor(n / 26);
+      }
+      return label;
+    }
+
+    function createType(index, diameter, quantity, height, name) {
+      const color = COLOR_PALETTE[index % COLOR_PALETTE.length];
+      return {
+        id: nextTypeId++,
+        name: name || ('瓶型 ' + typeLabel(index)),
+        diameter: diameter,
+        quantity: quantity,
+        height: height,
+        color: { fill: color.fill, stroke: color.stroke }
+      };
+    }
+
+    function makeDefaultTypes() {
+      return [
+        createType(0, 53, 10, 120),
+        createType(1, 38, 30, 90)
+      ];
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, function(ch) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      });
+    }
+
+    function syncTypesFromDom() {
+      const cards = bottleGrid.querySelectorAll('.bottle-card');
+      cards.forEach(function(card) {
+        const id = Number(card.dataset.id);
+        const type = bottleTypes.find(function(item) { return item.id === id; });
+        if (!type) return;
+        const nameInput = card.querySelector('.type-name');
+        const diameterInput = card.querySelector('[data-field="diameter"]');
+        const quantityInput = card.querySelector('[data-field="quantity"]');
+        const heightInput = card.querySelector('[data-field="height"]');
+        type.name = nameInput.value.trim() || ('瓶型 ' + typeLabel(bottleTypes.indexOf(type)));
+        type.diameter = parseFloat(diameterInput.value);
+        type.quantity = parseInt(quantityInput.value, 10);
+        type.height = parseFloat(heightInput.value);
+      });
+    }
+
+    function renderBottleCards() {
+      bottleGrid.innerHTML = '';
+      bottleTypes.forEach(function(type, index) {
+        const card = document.createElement('div');
+        card.className = 'bottle-card';
+        card.dataset.id = String(type.id);
+        card.innerHTML =
+          '<div class="bottle-header">' +
+            '<span class="type-dot"></span>' +
+            '<input class="type-name" type="text" aria-label="瓶型名称">' +
+            '<button type="button" class="delete-type" title="删除此瓶型">删除</button>' +
+          '</div>' +
+          '<div class="field"><label>直径 (mm)</label><input type="number" data-field="diameter" min="1" step="0.5"></div>' +
+          '<div class="field"><label>数量 (个)</label><input type="number" data-field="quantity" min="1" step="1"></div>' +
+          '<div class="field"><label>高度 (mm)</label><input type="number" data-field="height" min="1" step="0.5"></div>';
+
+        const dot = card.querySelector('.type-dot');
+        dot.style.background = type.color.fill;
+        dot.style.borderColor = type.color.stroke;
+
+        const nameInput = card.querySelector('.type-name');
+        nameInput.value = type.name;
+        nameInput.addEventListener('input', function() {
+          type.name = nameInput.value;
+        });
+
+        const diameterInput = card.querySelector('[data-field="diameter"]');
+        const quantityInput = card.querySelector('[data-field="quantity"]');
+        const heightInput = card.querySelector('[data-field="height"]');
+        diameterInput.value = type.diameter;
+        quantityInput.value = type.quantity;
+        heightInput.value = type.height;
+        diameterInput.addEventListener('input', function() { type.diameter = parseFloat(diameterInput.value); });
+        quantityInput.addEventListener('input', function() { type.quantity = parseInt(quantityInput.value, 10); });
+        heightInput.addEventListener('input', function() { type.height = parseFloat(heightInput.value); });
+
+        const deleteBtn = card.querySelector('.delete-type');
+        deleteBtn.disabled = bottleTypes.length === 1;
+        deleteBtn.addEventListener('click', function() {
+          removeType(type.id);
+        });
+
+        bottleGrid.appendChild(card);
+      });
+    }
+
+    function addType() {
+      syncTypesFromDom();
+      const index = bottleTypes.length;
+      bottleTypes.push(createType(index, 40, 10, 100));
+      renderBottleCards();
+      calculate();
+    }
+
+    function removeType(id) {
+      if (bottleTypes.length <= 1) return;
+      bottleTypes = bottleTypes.filter(function(type) { return type.id !== id; });
+      renderBottleCards();
+      calculate();
+    }
+
+    function checkHeight(height, boxHeight) {
+      return height <= boxHeight - 2 * MARGIN_TOP_BOTTOM;
+    }
+
+    function getValidatedInputs() {
+      syncTypesFromDom();
+      const bw = parseFloat(boxWInput.value);
+      const bd = parseFloat(boxDInput.value);
+      const bh = parseFloat(boxHInput.value);
+
+      if (isNaN(bw) || isNaN(bd) || isNaN(bh) || bw <= 0 || bd <= 0 || bh <= 0) {
+        alert('请输入有效的箱子尺寸');
+        return null;
+      }
+
+      const types = bottleTypes.map(function(type, index) {
+        return {
+          id: type.id,
+          name: type.name && type.name.trim() ? type.name.trim() : ('瓶型 ' + typeLabel(index)),
+          diameter: type.diameter,
+          quantity: type.quantity,
+          height: type.height,
+          color: type.color
+        };
+      });
+
+      const invalid = types.find(function(type) {
+        return isNaN(type.diameter) || isNaN(type.quantity) || isNaN(type.height) ||
+          type.diameter <= 0 || type.quantity <= 0 || type.height <= 0;
+      });
+
+      if (invalid) {
+        alert('请为“' + invalid.name + '”输入有效的正数');
+        return null;
+      }
+
+      return { bw: bw, bd: bd, bh: bh, types: types };
+    }
+
+    function greedyFill(bw, bd, types) {
+      const occupied = [];
+      const results = [];
+
+      types.forEach(function(type) {
+        const radius = type.diameter / 2;
+        const positions = [];
+
+        for (let y = radius; y <= bd - radius + EPS && positions.length < type.quantity; y += STEP) {
+          for (let x = radius; x <= bw - radius + EPS && positions.length < type.quantity; x += STEP) {
+            let ok = true;
+
+            for (let i = 0; i < occupied.length; i++) {
+              const item = occupied[i];
+              const minDistance = radius + item.radius + GAP;
+              if (Math.hypot(x - item.x, y - item.y) < minDistance - EPS) {
+                ok = false;
+                break;
+              }
+            }
+
+            if (!ok) continue;
+
+            const position = { x: x, y: y, radius: radius };
+            positions.push(position);
+            occupied.push(position);
+          }
+        }
+
+        results.push({ type: type, positions: positions, placed: positions.length });
+      });
+
+      return results;
+    }
+
+    function drawTopView(bw, bd, results) {
+      const maxDim = Math.max(bw, bd);
+      const scale = 560 / maxDim;
+      const offsetX = (600 - bw * scale) / 2;
+      const offsetY = (600 - bd * scale) / 2;
+
+      ctx.clearRect(0, 0, 600, 600);
+
+      ctx.save();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(offsetX, offsetY, bw * scale, bd * scale);
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      results.forEach(function(result) {
+        const type = result.type;
+        result.positions.forEach(function(position) {
+          ctx.beginPath();
+          ctx.arc(offsetX + position.x * scale, offsetY + position.y * scale, position.radius * scale, 0, 2 * Math.PI);
+          ctx.fillStyle = type.color.fill;
+          ctx.shadowColor = 'rgba(0,0,0,0.1)';
+          ctx.shadowBlur = 6;
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.strokeStyle = type.color.stroke;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+      });
+    }
+
+    function renderLegend(types) {
+      legend.innerHTML = '';
+      types.forEach(function(type) {
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        const dot = document.createElement('span');
+        dot.className = 'legend-dot';
+        dot.style.background = type.color.fill;
+        dot.style.borderColor = type.color.stroke;
+        const text = document.createElement('span');
+        text.textContent = type.name;
+        item.appendChild(dot);
+        item.appendChild(text);
+        legend.appendChild(item);
+      });
+
+      const boxItem = document.createElement('div');
+      boxItem.className = 'legend-item';
+      const boxDot = document.createElement('span');
+      boxDot.className = 'legend-dot box';
+      const boxText = document.createElement('span');
+      boxText.textContent = '箱子边界';
+      boxItem.appendChild(boxDot);
+      boxItem.appendChild(boxText);
+      legend.appendChild(boxItem);
+    }
+
+    function calculate() {
+      const inputs = getValidatedInputs();
+      if (!inputs) return;
+
+      const bw = inputs.bw;
+      const bd = inputs.bd;
+      const bh = inputs.bh;
+      const types = inputs.types;
+
+      canvasTitle.textContent = '🗺️ 俯视图（箱子内部 ' + bw + ' × ' + bd + ' mm）';
+
+      const results = greedyFill(bw, bd, types);
+      renderLegend(types);
+      drawTopView(bw, bd, results);
+
+      results.forEach(function(result) {
+        result.heightOk = checkHeight(result.type.height, bh);
+        result.missing = Math.max(0, result.type.quantity - result.placed);
+      });
+
+      const heightLimit = bh - 2 * MARGIN_TOP_BOTTOM;
+      const heightProblems = results.filter(function(result) { return !result.heightOk; });
+      const shortages = results.filter(function(result) { return result.missing > 0; });
+      const success = heightProblems.length === 0 && shortages.length === 0;
+
+      let html = '';
+
+      html += '<div class="placement-row"><span class="placement-label">📏 高度检查</span>';
+      results.forEach(function(result) {
+        html += '<span class="placement-value"><span class="type-chip" style="background:' + result.type.color.fill + '"></span>' +
+          escapeHtml(result.type.name) + ' ' + result.type.height + ' mm ' + (result.heightOk ? '✅' : '❌ 超限') + '</span>';
+      });
+      html += '<span class="placement-value">箱内高 ' + bh + ' mm</span></div>';
+
+      html += '<div class="placement-row"><span class="placement-label">🧩 排布方式</span><span class="placement-value">极限紧凑：按瓶型列表顺序依次填充</span></div>';
+
+      results.forEach(function(result) {
+        const status = result.missing === 0 ? '✅' : '❌ 缺 ' + result.missing + ' 个';
+        html += '<div class="placement-row">' +
+          '<span class="placement-label"><span class="type-chip" style="background:' + result.type.color.fill + '"></span>' +
+          escapeHtml(result.type.name) + ' (φ' + result.type.diameter + ')</span>' +
+          '<span class="placement-value">需要 ' + result.type.quantity + ' 个 → 可放 ' + result.placed + ' 个 ' + status + '</span>' +
+        '</div>';
+      });
+
+      const reasons = [];
+      if (shortages.length > 0) {
+        reasons.push(shortages.map(function(result) {
+          return escapeHtml(result.type.name) + ' 缺 ' + result.missing + ' 个';
+        }).join('，'));
+      }
+      if (heightProblems.length > 0) {
+        reasons.push('高度超限：' + heightProblems.map(function(result) {
+          return escapeHtml(result.type.name);
+        }).join('，'));
+      }
+
+      html += '<div class="placement-row" style="border-bottom: none; margin-top: 8px; background: ' + (success ? '#e6f7e6' : '#fff0f0') + '; border-radius: 14px; padding: 12px 16px;">' +
+        '<span class="placement-label" style="font-weight: 700;">📌 结论</span>' +
+        '<span class="badge ' + (success ? '' : 'fail') + '" style="font-size: 1rem; padding: 6px 22px;">' + (success ? '✅ 可以放下' : '❌ 放不下') + '</span>' +
+        (success ? '' : '<span style="color:#b91c1c;font-weight:500;">' + reasons.join('；') + '</span>') +
+      '</div>';
+
+      resultContent.innerHTML = html;
+
+      if (heightProblems.length > 0) {
+        noteMsg.innerHTML = '⚠️ 高度需 ≤ <strong>' + heightLimit + ' mm</strong>。超限瓶型：' +
+          heightProblems.map(function(result) { return escapeHtml(result.type.name) + '（' + result.type.height + ' mm）'; }).join('，') + '。';
+      } else {
+        noteMsg.innerHTML = '🔥 极限紧凑：全局扫描步长 ' + STEP + ' mm，按瓶型列表顺序填充；瓶间最小间隙 ' + GAP + ' mm。';
+      }
+    }
+
+    addTypeBtn.addEventListener('click', addType);
+    document.getElementById('checkBtn').addEventListener('click', calculate);
+    document.getElementById('resetBtn').addEventListener('click', function() {
+      boxWInput.value = 445;
+      boxDInput.value = 445;
+      boxHInput.value = 165;
+      bottleTypes = makeDefaultTypes();
+      renderBottleCards();
+      calculate();
+    });
+
+    bottleTypes = makeDefaultTypes();
+    renderBottleCards();
+    calculate();
+  })();
+</script>
+</body>
+</html>
