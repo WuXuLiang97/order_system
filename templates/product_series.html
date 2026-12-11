@@ -39,7 +39,9 @@
 <div class="modal-header"><div><h5 class="modal-title">产品系列公共 BOM</h5><div class="small text-muted" id="seriesBomSubtitle"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
 <div class="modal-body">
 <div class="alert alert-info py-2 small">这里维护包装、瓶身、助剂等公共材料。颜色墨水由“墨水系列颜色映射”在订单解析时自动带入。</div>
-<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>原材料</th><th style="width:180px;">单件用量</th><th style="width:70px;"></th></tr></thead><tbody id="seriesBomRows"></tbody></table></div>
+<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>原材料（输入名称、规格、颜色索引或 ID）</th><th style="width:180px;">单件用量</th><th style="width:70px;"></th></tr></thead><tbody id="seriesBomRows"></tbody></table></div>
+<datalist id="seriesBomMaterialAutocompleteOptions"></datalist>
+<div class="form-text mb-2">输入后可选择联想结果；原材料 ID、名称、规格均可用作索引。</div>
 <button class="btn btn-outline-secondary btn-sm" onclick="addSeriesBomRow()"><i class="bi bi-plus"></i> 添加材料</button>
 </div>
 <div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-primary" onclick="saveSeriesBOM()">保存公共 BOM</button></div>
@@ -64,6 +66,7 @@
 var seriesList = [];
 var inkSeriesList = [];
 var seriesMaterials = [];
+var seriesBomMaterialAutocomplete = null;
 var currentSeriesID = 0;
 var bindSeriesID = 0;
 var bindProductAutocomplete = null;
@@ -80,13 +83,44 @@ var seriesColorDefaults = [
 function seriesEscape(value) {
     return String(value == null ? '' : value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
-function materialOptions(selectedID) {
-    var html = '<option value="0">选择原材料</option>';
-    seriesMaterials.forEach(function(m) {
-        var label = (m.name || '') + (m.spec ? ' / ' + m.spec : '') + (m.material_category === 'ink' ? ' [墨水]' : '');
-        html += '<option value="' + m.id + '"' + (Number(selectedID) === Number(m.id) ? ' selected' : '') + '>' + seriesEscape(label) + '</option>';
+function seriesMaterialDisplay(material) {
+    var parts = [];
+    if (material.spec) parts.push('规格：' + material.spec);
+    if (material.color_code) parts.push('颜色：' + material.color_code);
+    if (material.unit) parts.push('单位：' + material.unit);
+    return (material.name || '') + (parts.length ? '（' + parts.join('，') + '）' : '');
+}
+function initSeriesBomMaterialAutocomplete() {
+    if (seriesBomMaterialAutocomplete) {
+        seriesBomMaterialAutocomplete.setItems(seriesMaterials);
+        return;
+    }
+    seriesBomMaterialAutocomplete = AutoComplete.create({
+        name: 'series_bom_material',
+        inputSelector: '.series-bom-material-input',
+        hiddenSelector: '.series-bom-material-id',
+        datalistSelector: '#seriesBomMaterialAutocompleteOptions',
+        getId: function (material) { return material.id; },
+        getDisplay: seriesMaterialDisplay,
+        getAliases: function (material) {
+            return [material.id, material.name, material.spec, material.color_code, material.color_name, material.unit, seriesMaterialDisplay(material)];
+        },
+        sortItems: function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'); },
+        onSelect: function (material, input) {
+            input.closest('tr').find('.series-bom-material-id').val(material.id);
+        },
+        onClear: function (_, input) {
+            input.closest('tr').find('.series-bom-material-id').val(0);
+        }
     });
-    return html;
+}
+function hydrateSeriesBomMaterialInputs() {
+    $('#seriesBomRows tr').each(function () {
+        var row = $(this);
+        var rawID = parseInt(row.find('.series-bom-material-id').val(), 10) || 0;
+        var material = seriesMaterials.find(function (item) { return Number(item.id) === rawID; });
+        if (material) row.find('.series-bom-material-input').val(seriesMaterialDisplay(material));
+    });
 }
 function loadSeriesData() {
     $.ajax({url:'/api/product-series', method:'GET', success:function(data){ seriesList = data || []; renderSeriesTable(); }, error:function(xhr){ $('#seriesTableBody').html('<tr><td colspan="6" class="text-danger">加载失败：' + seriesEscape(xhr.responseText) + '</td></tr>'); }});
@@ -101,7 +135,7 @@ function loadInkSeriesData(callback) {
     }});
 }
 function loadSeriesMaterials(callback) {
-    $.ajax({url:'/api/raw-materials', method:'GET', success:function(data){ seriesMaterials = data || []; if(callback) callback(); }});
+    $.ajax({url:'/api/raw-materials', method:'GET', success:function(data){ seriesMaterials = data || []; initSeriesBomMaterialAutocomplete(); hydrateSeriesBomMaterialInputs(); if(callback) callback(); }, error:function(xhr){ alert('加载原材料失败：' + xhr.responseText); }});
 }
 function renderSeriesTable() {
     var tbody = $('#seriesTableBody').empty();
@@ -222,13 +256,36 @@ function renderSeriesBomRows(lines) {
 }
 function addSeriesBomRow(item) {
     item = item || {};
-    $('#seriesBomRows').append('<tr><td><select class="form-select form-select-sm series-bom-material">' + materialOptions(item.raw_material_id) + '</select></td><td><input type="number" class="form-control form-control-sm series-bom-qty" min="0" step="0.000001" value="' + seriesEscape(item.quantity || '') + '"></td><td class="text-end"><button class="btn btn-link btn-sm text-danger p-0" onclick="$(this).closest(\'tr\').remove()"><i class="bi bi-trash"></i></button></td></tr>');
+    var rawID = parseInt(item.raw_material_id, 10) || 0;
+    var material = seriesMaterials.find(function (candidate) { return Number(candidate.id) === rawID; });
+    var display = material ? seriesMaterialDisplay(material) : (item.raw_material_name || '');
+    $('#seriesBomRows').append('<tr><td><input type="text" class="form-control form-control-sm series-bom-material-input" list="seriesBomMaterialAutocompleteOptions" value="' + seriesEscape(display) + '" placeholder="输入原材料名称、规格、颜色索引或 ID" autocomplete="off"><input type="hidden" class="series-bom-material-id" value="' + rawID + '"></td><td><input type="number" class="form-control form-control-sm series-bom-qty" min="0" step="0.000001" value="' + seriesEscape(item.quantity || '') + '"></td><td class="text-end"><button type="button" class="btn btn-link btn-sm text-danger p-0" onclick="$(this).closest(\'tr\').remove()"><i class="bi bi-trash"></i></button></td></tr>');
 }
 function saveSeriesBOM() {
     var items = [];
-    $('#seriesBomRows tr').each(function(){ var rawID = parseInt($(this).find('.series-bom-material').val(),10)||0; var qty = parseFloat($(this).find('.series-bom-qty').val())||0; if(rawID>0 && qty>0) items.push({raw_material_id:rawID, quantity:qty, component_role:'common'}); });
+    var seen = {};
+    var unresolved = false;
+    var duplicate = false;
+    var invalidQuantity = false;
+    $('#seriesBomRows tr').each(function(){
+        var row = $(this);
+        var input = row.find('.series-bom-material-input');
+        var text = String(input.val() || '').trim();
+        if (seriesBomMaterialAutocomplete) seriesBomMaterialAutocomplete.resolveInput(input);
+        var rawID = parseInt(row.find('.series-bom-material-id').val(), 10) || 0;
+        var qty = parseFloat(row.find('.series-bom-qty').val()) || 0;
+        if (text && !rawID) unresolved = true;
+        if (rawID <= 0) return;
+        if (qty <= 0) invalidQuantity = true;
+        if (seen[rawID]) duplicate = true;
+        seen[rawID] = true;
+        items.push({raw_material_id:rawID, quantity:qty, component_role:'common'});
+    });
+    if (unresolved) { alert('存在无法匹配的原材料，请从联想列表中选择'); return; }
+    if (duplicate) { alert('同一原材料不能重复添加，请合并后再保存'); return; }
+    if (invalidQuantity) { alert('原材料用量必须大于 0'); return; }
     if (!items.length) { alert('至少填写一行有效材料'); return; }
-    $.ajax({url:'/api/product-series/bom', method:'POST', contentType:'application/json', data:JSON.stringify({product_series_id:currentSeriesID, items:items}), success:function(){ alert('公共 BOM 已保存'); $('#seriesBomModal').modal('hide'); }, error:function(xhr){ alert('保存失败：' + xhr.responseText); }});
+    $.ajax({url:'/api/product-series/bom', method:'POST', contentType:'application/json', data:JSON.stringify({product_series_id:currentSeriesID, items:items}), success:function(){ alert('公共 BOM 已保存'); $('#seriesBomModal').modal('hide'); loadSeriesData(); }, error:function(xhr){ alert('保存失败：' + xhr.responseText); }});
 }
 function openSeriesVersions(id, code) {
     $('#seriesVersionSubtitle').text('系列 ' + code);

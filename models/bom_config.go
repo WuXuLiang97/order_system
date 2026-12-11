@@ -853,21 +853,42 @@ func GetProductSeriesCommonBOM(seriesID int) ([]BOMLine, error) {
 }
 
 func ReplaceProductSeriesCommonBOM(seriesID int, items []BOMInputItem, userID int, reason string) error {
+	if seriesID <= 0 {
+		return fmt.Errorf("产品系列ID无效")
+	}
+	if len(items) == 0 {
+		return fmt.Errorf("公共 BOM 至少需要一行原材料")
+	}
+	seenRawMaterials := make(map[int]int)
+	for i, item := range items {
+		if item.RawMaterialID <= 0 || item.Quantity <= 0 {
+			return fmt.Errorf("第 %d 行原材料或用量无效", i+1)
+		}
+		if firstRow, exists := seenRawMaterials[item.RawMaterialID]; exists {
+			return fmt.Errorf("第 %d 行与第 %d 行选择了相同原材料，请合并后再保存", i+1, firstRow)
+		}
+		seenRawMaterials[item.RawMaterialID] = i + 1
+	}
+
 	tx, err := DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM product_series WHERE id = ?`, seriesID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return fmt.Errorf("产品系列不存在")
+	}
 	if err := validateNoInkMaterials(tx, items); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM product_series_bom_items WHERE product_series_id = ?`, seriesID); err != nil {
 		return err
 	}
-	for i, item := range items {
-		if item.RawMaterialID <= 0 || item.Quantity <= 0 {
-			return fmt.Errorf("第 %d 行原材料或用量无效", i+1)
-		}
+	for _, item := range items {
 		role := strings.TrimSpace(item.ComponentRole)
 		if role == "" {
 			role = "common"
@@ -1168,21 +1189,38 @@ func seriesCommonBOMTx(q queryer, seriesID int) ([]BOMLine, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []BOMLine
+
+	type scannedLine struct {
+		line     BOMLine
+		category string
+	}
+	var scanned []scannedLine
 	for rows.Next() {
-		var line BOMLine
-		var category string
-		if err := rows.Scan(&line.RawMaterialID, &line.RawMaterialName, &line.Spec, &line.Unit,
-			&line.Quantity, &line.ComponentRole, &line.ColorCode, &line.ColorName, &line.ColorSlot, &category); err != nil {
+		var item scannedLine
+		if err := rows.Scan(&item.line.RawMaterialID, &item.line.RawMaterialName, &item.line.Spec, &item.line.Unit,
+			&item.line.Quantity, &item.line.ComponentRole, &item.line.ColorCode, &item.line.ColorName, &item.line.ColorSlot, &item.category); err != nil {
 			return nil, err
 		}
-		if err := applyInkMaterialLine(q, &line, category); err != nil {
+		scanned = append(scanned, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// applyInkMaterialLine 会再次查询数据库，必须先关闭上面的结果集，避免同一连接出现 busy buffer。
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	result := make([]BOMLine, 0, len(scanned))
+	for _, item := range scanned {
+		line := item.line
+		if err := applyInkMaterialLine(q, &line, item.category); err != nil {
 			return nil, err
 		}
 		line.SourceType = "series"
 		result = append(result, line)
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func productBOMLinesTx(q queryer, productID int) ([]BOMLine, error) {
