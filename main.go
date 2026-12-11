@@ -170,6 +170,8 @@ func main() {
 	http.HandleFunc("/api/raw-materials", handlers.RequireAnyPermission(handlers.PermMaterialView, handlers.PermProductView)(handlers.ListRawMaterials))
 	http.HandleFunc("/api/raw-materials/get", handlers.RequireAnyPermission(handlers.PermMaterialView, handlers.PermProductView)(handlers.GetRawMaterial))
 	http.HandleFunc("/api/raw-materials/add", handlers.RequirePermission(handlers.PermMaterialManage, handlers.AddRawMaterial))
+	http.HandleFunc("/api/raw-materials/batch-options", handlers.RequirePermission(handlers.PermMaterialManage, handlers.ListRawMaterialBatchSeriesOptions))
+	http.HandleFunc("/api/raw-materials/batch-add", handlers.RequirePermission(handlers.PermMaterialManage, handlers.AddRawMaterials))
 	http.HandleFunc("/api/raw-materials/update", handlers.RequirePermission(handlers.PermMaterialManage, handlers.UpdateRawMaterial))
 	http.HandleFunc("/api/raw-materials/upload", handlers.RequirePermission(handlers.PermMaterialManage, handlers.UploadRawMaterialImages))
 	http.HandleFunc("/api/raw-materials/delete", handlers.RequirePermission(handlers.PermMaterialManage, handlers.DeleteRawMaterial))

@@ -27,6 +27,21 @@ type RawMaterial struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
+// RawMaterialCreateInput 是单条或批量创建原材料时使用的统一输入结构。
+type RawMaterialCreateInput struct {
+	Name             string
+	Spec             string
+	MaterialCategory string
+	ColorCode        string
+	ColorName        string
+	ColorSlot        int
+	Stock            float64
+	Unit             string
+	MinStock         float64
+	Price            float64
+	Images           []string
+}
+
 func encodeRawMaterialImages(images []string) (string, error) {
 	if images == nil {
 		images = []string{}
@@ -125,29 +140,75 @@ func AddRawMaterialWithImages(name, spec, unit string, stock float64, minStock f
 	return AddRawMaterialConfigured(name, spec, unit, stock, minStock, price, MaterialCategoryOther, "", "", 0, images)
 }
 
-// AddRawMaterialConfigured 保存原材料的分类、颜色属性和图鉴。
-func AddRawMaterialConfigured(name, spec, unit string, stock float64, minStock float64, price float64, category, colorCode, colorName string, colorSlot int, images []string) (int64, error) {
-	colorCode = normalizeBlackColorCode(colorCode, colorName)
-	if isBlackColor(colorCode, colorName) {
-		colorSlot = 1
+func normalizeRawMaterialCreateInput(input RawMaterialCreateInput) RawMaterialCreateInput {
+	input.Name = strings.TrimSpace(input.Name)
+	input.Spec = strings.TrimSpace(input.Spec)
+	input.MaterialCategory = strings.TrimSpace(input.MaterialCategory)
+	input.ColorCode = normalizeBlackColorCode(input.ColorCode, input.ColorName)
+	input.ColorName = strings.TrimSpace(input.ColorName)
+	input.Unit = strings.TrimSpace(input.Unit)
+	if input.MaterialCategory == "" {
+		input.MaterialCategory = MaterialCategoryOther
 	}
-	if category == "" {
-		category = MaterialCategoryOther
+	if input.Unit == "" {
+		input.Unit = "个"
 	}
-	imagesJSON, err := encodeRawMaterialImages(images)
-	if err != nil {
-		return 0, err
+	if isBlackColor(input.ColorCode, input.ColorName) {
+		input.ColorSlot = 1
 	}
-	tx, err := DB.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
+	return input
+}
 
+func validateRawMaterialBatchInputs(inputs []RawMaterialCreateInput) ([]RawMaterialCreateInput, error) {
+	if len(inputs) == 0 {
+		return nil, fmt.Errorf("批量新增至少需要一条原材料")
+	}
+	if len(inputs) > 100 {
+		return nil, fmt.Errorf("单次最多批量新增 100 条原材料")
+	}
+	normalized := make([]RawMaterialCreateInput, 0, len(inputs))
+	seenNames := make(map[string]int)
+	seenColors := make(map[string]int)
+	for i, raw := range inputs {
+		input := normalizeRawMaterialCreateInput(raw)
+		if input.Name == "" {
+			return nil, fmt.Errorf("第 %d 行名称不能为空", i+1)
+		}
+		if input.Stock < 0 {
+			return nil, fmt.Errorf("第 %d 行库存不能为负数", i+1)
+		}
+		if input.MinStock < 0 {
+			return nil, fmt.Errorf("第 %d 行最低库存不能为负数", i+1)
+		}
+		if input.Price < 0 {
+			return nil, fmt.Errorf("第 %d 行单价不能为负数", i+1)
+		}
+		nameKey := strings.ToLower(input.Name) + "\x00" + strings.ToLower(input.Spec)
+		if firstRow, exists := seenNames[nameKey]; exists {
+			return nil, fmt.Errorf("第 %d 行与第 %d 行名称和规格重复", i+1, firstRow)
+		}
+		seenNames[nameKey] = i + 1
+		if input.ColorCode != "" {
+			colorKey := strings.ToUpper(input.ColorCode)
+			if firstRow, exists := seenColors[colorKey]; exists {
+				return nil, fmt.Errorf("第 %d 行与第 %d 行颜色代码重复", i+1, firstRow)
+			}
+			seenColors[colorKey] = i + 1
+		}
+		normalized = append(normalized, input)
+	}
+	return normalized, nil
+}
+
+func insertRawMaterialConfiguredTx(tx *sql.Tx, input RawMaterialCreateInput, referenceType string) (int64, error) {
+	imagesJSON, err := encodeRawMaterialImages(input.Images)
+	if err != nil {
+		return 0, err
+	}
 	result, err := tx.Exec(`
 		INSERT INTO raw_materials (name, spec, material_category, color_code, color_name, color_slot, stock, unit, min_stock, price, avg_cost, images)
 		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?)
-	`, name, spec, category, colorCode, colorName, colorSlot, unit, minStock, price, imagesJSON)
+	`, input.Name, input.Spec, input.MaterialCategory, input.ColorCode, input.ColorName, input.ColorSlot, input.Unit, input.MinStock, input.Price, imagesJSON)
 	if err != nil {
 		return 0, err
 	}
@@ -155,24 +216,77 @@ func AddRawMaterialConfigured(name, spec, unit string, stock float64, minStock f
 	if err != nil {
 		return 0, err
 	}
-	if stock > 0 {
+	if input.Stock > 0 {
 		if _, err := ApplyStockDeltaTx(tx, StockMovementInput{
 			ItemType:      InventoryItemRawMaterial,
 			ItemID:        int(id),
-			Quantity:      stock,
-			UnitCost:      price,
+			Quantity:      input.Stock,
+			UnitCost:      input.Price,
 			MovementType:  MovementOpening,
-			ReferenceType: "raw_material_create",
+			ReferenceType: referenceType,
 			ReferenceID:   id,
 			Remark:        "新建原材料期初库存",
 		}); err != nil {
 			return 0, err
 		}
 	}
+	return id, nil
+}
+
+// AddRawMaterialConfigured 保存原材料的分类、颜色属性和图鉴。
+func AddRawMaterialConfigured(name, spec, unit string, stock float64, minStock float64, price float64, category, colorCode, colorName string, colorSlot int, images []string) (int64, error) {
+	input := normalizeRawMaterialCreateInput(RawMaterialCreateInput{
+		Name: name, Spec: spec, Unit: unit, Stock: stock, MinStock: minStock, Price: price,
+		MaterialCategory: category, ColorCode: colorCode, ColorName: colorName, ColorSlot: colorSlot, Images: images,
+	})
+	if input.Name == "" {
+		return 0, fmt.Errorf("原材料名称不能为空")
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	id, err := insertRawMaterialConfiguredTx(tx, input, "raw_material_create")
+	if err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return id, nil
+}
+
+// AddRawMaterialsConfigured 在同一事务中批量创建原材料，任意一条失败则全部回滚。
+func AddRawMaterialsConfigured(inputs []RawMaterialCreateInput) ([]int64, error) {
+	normalized, err := validateRawMaterialBatchInputs(inputs)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	ids := make([]int64, 0, len(normalized))
+	for i, input := range normalized {
+		var existing int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM raw_materials WHERE name = ? AND spec = ?`, input.Name, input.Spec).Scan(&existing); err != nil {
+			return nil, err
+		}
+		if existing > 0 {
+			return nil, fmt.Errorf("第 %d 行原材料「%s」已存在相同名称和规格", i+1, input.Name)
+		}
+		id, err := insertRawMaterialConfiguredTx(tx, input, "raw_material_batch_create")
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // UpdateRawMaterial 兼容原有调用，不包含图鉴参数。

@@ -161,6 +161,9 @@
                     <a class="btn btn-outline-primary btn-sm me-2" href="/ink-series">
                         <i class="bi bi-palette"></i> 墨水系列
                     </a>
+                    <button class="btn btn-outline-success btn-sm me-2" onclick="openBatchAddMaterialModal()">
+                        <i class="bi bi-collection"></i> 批量新增
+                    </button>
                     <button class="btn btn-primary btn-sm" onclick="openAddMaterialModal()">
                         <i class="bi bi-plus-circle"></i> 添加原材料
                     </button>
@@ -285,6 +288,103 @@
     </div>
 </div>
 
+<!-- 批量新增原材料模态框 -->
+<div class="modal fade" id="batchAddMaterialModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title">按产品系列批量新增原材料</h5>
+                    <div class="small text-muted">选择系列后按颜色槽位生成明细，全部成功才会保存。</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label">产品系列 <span class="text-danger">*</span></label>
+                        <select class="form-select" id="batchSeriesSelect" onchange="generateBatchMaterialRows()">
+                            <option value="0">请选择产品系列</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">物料类型/名称词</label>
+                        <input class="form-control" id="batchMaterialName" value="标签" placeholder="如 标签、瓶盖">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label">名称模板</label>
+                        <input class="form-control" id="batchNameTemplate" value="{series_code}__{material_name}{color_code}">
+                        <div class="form-text">支持 {series_code}、{series_name}、{material_name}、{color_code}、{color_name}、{spec}</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">规格型号</label>
+                        <input class="form-control" id="batchSpec" placeholder="如 110*55mm">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label">物料分类</label>
+                        <select class="form-select" id="batchCategory">
+                            <option value="packaging">包装</option>
+                            <option value="other">其他</option>
+                            <option value="auxiliary">助剂</option>
+                            <option value="ink">墨水</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label">单位</label>
+                        <input class="form-control" id="batchUnit" value="个">
+                    </div>
+                    <div class="col-md-4 d-flex align-items-end">
+                        <button type="button" class="btn btn-outline-primary w-100" onclick="generateBatchMaterialRows()">
+                            <i class="bi bi-arrow-repeat"></i> 生成/刷新明细
+                        </button>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">默认库存</label>
+                        <input type="number" class="form-control" id="batchStock" value="0" min="0" step="any">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">默认最低库存</label>
+                        <input type="number" class="form-control" id="batchMinStock" value="10" min="0" step="any">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">默认单价</label>
+                        <input type="number" class="form-control" id="batchPrice" value="0" min="0" step="0.01">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">公共图鉴</label>
+                        <input type="file" class="form-control" id="batchMaterialFile" accept="image/*" multiple onchange="uploadMaterialImage(this, 'batch')">
+                    </div>
+                </div>
+                <div id="batchMaterialImagePreviews" class="d-flex flex-wrap gap-2 mt-2"></div>
+                <hr>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th style="min-width:220px;">名称 <span class="text-danger">*</span></th>
+                                <th style="width:90px;">颜色代码</th>
+                                <th style="width:110px;">颜色名称</th>
+                                <th style="width:80px;">槽位</th>
+                                <th style="width:110px;">库存</th>
+                                <th style="width:110px;">最低库存</th>
+                                <th style="width:110px;">单价</th>
+                                <th style="width:56px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="batchMaterialRows"></tbody>
+                    </table>
+                </div>
+                <div class="form-text">刷新明细会按模板重建名称，并覆盖已手工修改的明细。</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-success" onclick="saveBatchMaterials()">
+                    <i class="bi bi-check2-circle"></i> 保存全部
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 <!-- 编辑原材料模态框 -->
 <div class="modal fade" id="editMaterialModal" tabindex="-1">
     <div class="modal-dialog">
@@ -448,9 +548,16 @@
 <script>
 var addMaterialImages = [];
 var editMaterialImages = [];
+var batchMaterialImages = [];
+var rawMaterialBatchSeries = null;
 
+function materialImageList(prefix) {
+    if (prefix === 'add') return addMaterialImages;
+    if (prefix === 'batch') return batchMaterialImages;
+    return editMaterialImages;
+}
 function renderMaterialImagePreviews(prefix) {
-    var images = prefix === 'add' ? addMaterialImages : editMaterialImages;
+    var images = materialImageList(prefix);
     var container = $('#' + prefix + 'MaterialImagePreviews');
     container.empty();
     images.forEach(function(url, idx) {
@@ -464,11 +571,7 @@ function renderMaterialImagePreviews(prefix) {
 }
 
 function removeMaterialImage(prefix, index) {
-    if (prefix === 'add') {
-        addMaterialImages.splice(index, 1);
-    } else {
-        editMaterialImages.splice(index, 1);
-    }
+    materialImageList(prefix).splice(index, 1);
     renderMaterialImagePreviews(prefix);
 }
 
@@ -488,6 +591,8 @@ function uploadMaterialImage(input, prefix) {
             var urls = res.urls || [];
             if (prefix === 'add') {
                 addMaterialImages = addMaterialImages.concat(urls);
+            } else if (prefix === 'batch') {
+                batchMaterialImages = batchMaterialImages.concat(urls);
             } else {
                 editMaterialImages = editMaterialImages.concat(urls);
             }
@@ -644,6 +749,197 @@ function resetAddMaterialForm() {
     $('#addCopyHint').addClass('d-none').empty();
 }
 
+function rawMaterialErrorText(xhr) {
+    if (xhr && xhr.responseJSON && xhr.responseJSON.error) return xhr.responseJSON.error;
+    return (xhr && xhr.responseText) ? xhr.responseText : '未知错误';
+}
+
+function resetBatchAddMaterialForm() {
+    $('#batchSeriesSelect').html('<option value="0">请选择产品系列</option>');
+    $('#batchMaterialName').val('标签');
+    $('#batchNameTemplate').val('{series_code}__{material_name}{color_code}');
+    $('#batchSpec').val('');
+    $('#batchCategory').val('packaging');
+    $('#batchUnit').val('个');
+    $('#batchStock').val(0);
+    $('#batchMinStock').val(10);
+    $('#batchPrice').val(0);
+    $('#batchMaterialRows').empty();
+    batchMaterialImages = [];
+    renderMaterialImagePreviews('batch');
+    $('#batchMaterialFile').val('');
+}
+
+function renderBatchSeriesOptions() {
+    var select = $('#batchSeriesSelect').empty().append('<option value="0">请选择产品系列</option>');
+    (rawMaterialBatchSeries || []).forEach(function (series) {
+        var colorCount = Array.isArray(series.colors) ? series.colors.length : 0;
+        var label = (series.code || '') + (series.name ? ' - ' + series.name : '') + '（' + colorCount + ' 色）';
+        select.append($('<option>').val(series.id).text(label));
+    });
+}
+
+function loadBatchSeriesOptions(callback) {
+    if (rawMaterialBatchSeries) {
+        renderBatchSeriesOptions();
+        if (callback) callback();
+        return;
+    }
+    $.ajax({
+        url: '/api/raw-materials/batch-options',
+        method: 'GET',
+        success: function (data) {
+            rawMaterialBatchSeries = Array.isArray(data) ? data : [];
+            renderBatchSeriesOptions();
+            if (callback) callback();
+        },
+        error: function (xhr) {
+            alert('加载产品系列颜色失败：' + rawMaterialErrorText(xhr));
+        }
+    });
+}
+
+function openBatchAddMaterialModal() {
+    resetBatchAddMaterialForm();
+    $('#batchAddMaterialModal').modal('show');
+    loadBatchSeriesOptions();
+}
+
+function findBatchSeries(seriesID) {
+    return (rawMaterialBatchSeries || []).find(function (series) { return Number(series.id) === Number(seriesID); });
+}
+
+function formatBatchMaterialName(template, series, color, materialName, spec) {
+    var values = {
+        series_code: series.code || '',
+        series_name: series.name || '',
+        material_name: materialName || '',
+        color_code: color.color_code || '',
+        color_name: color.color_name || '',
+        spec: spec || ''
+    };
+    return String(template || '').replace(/\{(series_code|series_name|material_name|color_code|color_name|spec)\}/g, function (_, key) {
+        return values[key] == null ? '' : String(values[key]);
+    });
+}
+
+function appendBatchMaterialRow(item) {
+    var row = $('<tr>');
+    var name = $('<input>', { type: 'text', class: 'form-control form-control-sm batch-item-name', value: item.name || '' });
+    var colorCode = $('<input>', { type: 'text', class: 'form-control form-control-sm batch-item-color-code', value: item.color_code || '' });
+    var colorName = $('<input>', { type: 'text', class: 'form-control form-control-sm batch-item-color-name', value: item.color_name || '' });
+    var colorSlot = $('<input>', { type: 'number', class: 'form-control form-control-sm batch-item-color-slot', min: 0, step: 1, value: item.color_slot || 0 });
+    var stock = $('<input>', { type: 'number', class: 'form-control form-control-sm batch-item-stock', min: 0, step: 'any', value: item.stock == null ? 0 : item.stock });
+    var minStock = $('<input>', { type: 'number', class: 'form-control form-control-sm batch-item-min-stock', min: 0, step: 'any', value: item.min_stock == null ? 0 : item.min_stock });
+    var price = $('<input>', { type: 'number', class: 'form-control form-control-sm batch-item-price', min: 0, step: '0.01', value: item.price == null ? 0 : item.price });
+    var remove = $('<button>', { type: 'button', class: 'btn btn-link btn-sm text-danger p-0', title: '删除此行' })
+        .append($('<i>', { class: 'bi bi-trash' }))
+        .on('click', function () { row.remove(); });
+    row.append(
+        $('<td>').append(name),
+        $('<td>').append(colorCode),
+        $('<td>').append(colorName),
+        $('<td>').append(colorSlot),
+        $('<td>').append(stock),
+        $('<td>').append(minStock),
+        $('<td>').append(price),
+        $('<td>', { class: 'text-end' }).append(remove)
+    );
+    $('#batchMaterialRows').append(row);
+}
+
+function generateBatchMaterialRows() {
+    var seriesID = parseInt($('#batchSeriesSelect').val(), 10) || 0;
+    var tbody = $('#batchMaterialRows').empty();
+    if (!seriesID) return;
+    var series = findBatchSeries(seriesID);
+    if (!series) { alert('产品系列不存在，请刷新后重试'); return; }
+    var colors = Array.isArray(series.colors) ? series.colors.slice() : [];
+    colors.sort(function (a, b) { return (Number(a.slot_no) || 0) - (Number(b.slot_no) || 0); });
+    if (!colors.length) { alert('该产品系列还没有颜色槽位'); return; }
+    var materialName = String($('#batchMaterialName').val() || '').trim();
+    var template = String($('#batchNameTemplate').val() || '').trim();
+    var spec = String($('#batchSpec').val() || '').trim();
+    var stock = parseFloat($('#batchStock').val()) || 0;
+    var minStock = parseFloat($('#batchMinStock').val()) || 0;
+    var price = parseFloat($('#batchPrice').val()) || 0;
+    colors.forEach(function (color) {
+        appendBatchMaterialRow({
+            name: formatBatchMaterialName(template, series, color, materialName, spec),
+            color_code: color.color_code || '',
+            color_name: color.color_name || '',
+            color_slot: color.slot_no || 0,
+            stock: stock,
+            min_stock: minStock,
+            price: price
+        });
+    });
+}
+
+function collectBatchMaterialItems() {
+    var items = [];
+    var seenNames = {};
+    var seenColors = {};
+    var error = '';
+    $('#batchMaterialRows tr').each(function (index) {
+        if (error) return;
+        var row = $(this);
+        var name = String(row.find('.batch-item-name').val() || '').trim();
+        var colorCode = String(row.find('.batch-item-color-code').val() || '').trim().toUpperCase();
+        var colorName = String(row.find('.batch-item-color-name').val() || '').trim();
+        var colorSlot = parseInt(row.find('.batch-item-color-slot').val(), 10) || 0;
+        var stock = parseFloat(row.find('.batch-item-stock').val()) || 0;
+        var minStock = parseFloat(row.find('.batch-item-min-stock').val()) || 0;
+        var price = parseFloat(row.find('.batch-item-price').val()) || 0;
+        if (!name) { error = '第 ' + (index + 1) + ' 行名称不能为空'; return; }
+        if (stock < 0 || minStock < 0 || price < 0) { error = '第 ' + (index + 1) + ' 行库存、最低库存或单价不能为负数'; return; }
+        var nameKey = name.toLowerCase();
+        if (seenNames[nameKey]) { error = '第 ' + (index + 1) + ' 行与第 ' + seenNames[nameKey] + ' 行名称重复'; return; }
+        seenNames[nameKey] = index + 1;
+        if (colorCode) {
+            if (seenColors[colorCode]) { error = '第 ' + (index + 1) + ' 行与第 ' + seenColors[colorCode] + ' 行颜色代码重复'; return; }
+            seenColors[colorCode] = index + 1;
+        }
+        items.push({
+            name: name,
+            color_code: colorCode,
+            color_name: colorName,
+            color_slot: colorSlot,
+            stock: stock,
+            min_stock: minStock,
+            price: price
+        });
+    });
+    return { items: items, error: error };
+}
+
+function saveBatchMaterials() {
+    var collected = collectBatchMaterialItems();
+    if (collected.error) { alert(collected.error); return; }
+    if (!collected.items.length) { alert('请先选择产品系列并生成明细'); return; }
+    var payload = {
+        spec: String($('#batchSpec').val() || '').trim(),
+        material_category: $('#batchCategory').val(),
+        unit: String($('#batchUnit').val() || '').trim(),
+        images: batchMaterialImages,
+        items: collected.items
+    };
+    $.ajax({
+        url: '/api/raw-materials/batch-add',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(payload),
+        success: function (res) {
+            alert('批量添加成功，共 ' + (res.count || collected.items.length) + ' 条');
+            $('#batchAddMaterialModal').modal('hide');
+            resetBatchAddMaterialForm();
+            loadMaterials();
+        },
+        error: function (xhr) {
+            alert('批量添加失败：' + rawMaterialErrorText(xhr));
+        }
+    });
+}
 function openAddMaterialModal() {
     resetAddMaterialForm();
     $('#addMaterialModalTitle').text('添加原材料');

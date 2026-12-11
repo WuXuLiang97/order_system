@@ -117,6 +117,76 @@ func AddRawMaterial(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ListRawMaterialBatchSeriesOptions 返回批量新增原材料时可选择的产品系列及颜色槽位。
+func ListRawMaterialBatchSeriesOptions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	list, err := models.ListProductSeries()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for i := range list {
+		detail, err := models.GetProductSeriesByID(list[i].ID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		list[i].Colors = detail.Colors
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// AddRawMaterials 批量创建同一规格、不同颜色的原材料；整批写入在同一事务内完成。
+func AddRawMaterials(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Spec             string   `json:"spec"`
+		MaterialCategory string   `json:"material_category"`
+		Unit             string   `json:"unit"`
+		Images           []string `json:"images"`
+		Items            []struct {
+			Name      string   `json:"name"`
+			ColorCode string   `json:"color_code"`
+			ColorName string   `json:"color_name"`
+			ColorSlot int      `json:"color_slot"`
+			Stock     float64  `json:"stock"`
+			MinStock  float64  `json:"min_stock"`
+			Price     float64  `json:"price"`
+			Images    []string `json:"images"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	inputs := make([]models.RawMaterialCreateInput, 0, len(req.Items))
+	for _, item := range req.Items {
+		images := append([]string{}, req.Images...)
+		images = append(images, item.Images...)
+		inputs = append(inputs, models.RawMaterialCreateInput{
+			Name: item.Name, Spec: req.Spec, MaterialCategory: req.MaterialCategory,
+			ColorCode: item.ColorCode, ColorName: item.ColorName, ColorSlot: item.ColorSlot,
+			Stock: item.Stock, Unit: req.Unit, MinStock: item.MinStock, Price: item.Price, Images: images,
+		})
+	}
+	ids, err := models.AddRawMaterialsConfigured(inputs)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]interface{}{
+		"ids":     ids,
+		"count":   len(ids),
+		"message": "原材料批量添加成功",
+	})
+}
+
 // 更新原材料资料（库存只读，不允许通过编辑资料修改库存）
 func UpdateRawMaterial(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut && r.Method != http.MethodPost {
