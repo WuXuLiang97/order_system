@@ -14,6 +14,7 @@
         this.byDisplay = new Map();
         this.getId = this.options.getId || function (item) { return item.id; };
         this.getDisplay = this.options.getDisplay || function (item) { return String(item.name || ''); };
+        this.getSelectedText = this.options.getSelectedText || this.getDisplay;
         this.getAliases = this.options.getAliases || function () { return []; };
         this.onSelect = this.options.onSelect || function () {};
         this.onClear = this.options.onClear || function () {};
@@ -52,6 +53,12 @@
             if (byFor.length) return byFor;
         }
         return input.siblings(this.hiddenSelector).first();
+    };
+
+    AutoComplete.prototype.selectedText = function (item) {
+        if (!item) return '';
+        var value = this.getSelectedText(item);
+        return String(value == null ? '' : value).trim();
     };
 
     AutoComplete.prototype.setItems = function (items) {
@@ -101,7 +108,7 @@
                 self.onClear(null, input);
                 return;
             }
-            input.val(self.getDisplay(item)).removeClass('is-invalid');
+            input.val(self.selectedText(item)).removeClass('is-invalid');
             self.onSelect(item, input);
         });
     };
@@ -132,6 +139,15 @@
             return null;
         }
 
+        var currentId = String(hidden.val() || '').trim();
+        if (currentId) {
+            var currentItem = this.byId.get(currentId);
+            if (currentItem && value === this.selectedText(currentItem)) {
+                input.removeClass('is-invalid');
+                return currentItem;
+            }
+        }
+
         var item = this.byDisplay.get(value) || this.findByAliases(value);
         if (!item) {
             hidden.val('');
@@ -142,7 +158,7 @@
         }
 
         hidden.val(this.getId(item));
-        input.val(this.getDisplay(item)).removeClass('is-invalid');
+        input.val(this.selectedText(item)).removeClass('is-invalid');
         this.onSelect(item, input);
         return item;
     };

@@ -565,26 +565,22 @@
                 </div>
                 <div class="editor-section-body">
                     <div class="row">
-                        <div class="col-16 mb-3">
-                            <label class="form-label">选择已有客户</label>
-                            <input type="text" class="form-control customer-search-input" id="customerSearchInput" list="customerAutocompleteOptions" placeholder="输入客户名称、编号或电话，也可直接手工填写下方客户名称" autocomplete="off">
+                        <div class="col-12 mb-3">
+                            <label class="form-label" for="customerName">客户 <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control customer-search-input" id="customerName" list="customerAutocompleteOptions" placeholder="输入客户名称、编号或电话，选择已有客户或直接输入新客户名称" autocomplete="off" spellcheck="false" required>
                             <input type="hidden" id="customerId">
                             <datalist id="customerAutocompleteOptions"></datalist>
-                            <div class="form-text">从客户档案选择后会自动带入电话、地址和地区。</div>
+                            <div class="form-text" id="orderCustomerHint">选择已有客户后可自动带入电话、地址、地区及默认币种、贸易术语、结算方式、唛头和负责人；未建档客户在正式提交时可选择是否加入客户档案。</div>
                         </div>
-                        <div class="col-md-3 mb-3">
-                            <label class="form-label">客户名称 <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control" id="customerName" required>
-                        </div>
-                        <div class="col-md-3 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">电话号码</label>
                             <input type="text" class="form-control" id="customerPhone">
                         </div>
-                        <div class="col-md-3 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">收货地址</label>
                             <input type="text" class="form-control" id="customerAddress">
                         </div>
-                        <div class="col-md-3 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">地区</label>
                             <input type="text" class="form-control" id="region">
                         </div>
@@ -770,6 +766,46 @@
     </div>
     <div class="order-product-autocomplete-list" id="orderProductAutocompleteList" role="listbox"></div>
 </div>
+<!-- 提交订单时确认是否加入客户档案 -->
+<div class="modal fade" id="orderCustomerPromptModal" tabindex="-1" aria-labelledby="orderCustomerPromptTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title" id="orderCustomerPromptTitle">是否将该客户加入客户档案？</h5>
+                    <div class="small text-muted">加入后，下次创建订单可直接搜索并自动带出客户资料。</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-primary py-2 small mb-3">
+                    将使用本次订单里的客户基础资料建立档案；产品、数量、价格、日期等交易信息不会写入客户档案，修改档案也不会改动历史订单。
+                </div>
+                <div class="border rounded bg-light-subtle p-3 mb-3">
+                    <div class="row g-2 small">
+                        <div class="col-md-6"><span class="text-muted">客户名称：</span><strong id="orderCustomerPromptName"></strong></div>
+                        <div class="col-md-6"><span class="text-muted">电话号码：</span><span id="orderCustomerPromptPhone"></span></div>
+                        <div class="col-12"><span class="text-muted">收货地址：</span><span id="orderCustomerPromptAddress"></span></div>
+                        <div class="col-12"><span class="text-muted">地区：</span><span id="orderCustomerPromptRegion"></span></div>
+                    </div>
+                </div>
+                <div class="d-none" id="orderCustomerDuplicateSection">
+                    <div class="alert alert-warning py-2 small mb-2">
+                        <i class="bi bi-exclamation-triangle"></i>
+                        发现相似客户，建议优先关联已有档案，避免重复建档。
+                    </div>
+                    <div class="list-group mb-3" id="orderCustomerDuplicateList"></div>
+                </div>
+                <div class="small text-muted">也可以仅提交本次订单，不创建或关联客户档案。</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary me-auto" data-bs-dismiss="modal">返回修改</button>
+                <button type="button" class="btn btn-outline-primary" id="orderCustomerSkipButton" onclick="chooseOrderCustomerAction('none')">仅提交订单</button>
+                <button type="button" class="btn btn-primary" id="orderCustomerCreateButton" onclick="chooseOrderCustomerAction('create')">加入档案并提交订单</button>
+            </div>
+        </div>
+    </div>
+</div>
 <!-- 订单 BOM 编辑弹窗 -->
 <div class="modal fade" id="orderBomModal" tabindex="-1" aria-labelledby="orderBomModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -807,6 +843,8 @@
 var orderProducts = [];
 var orderCustomers = [];
 var orderCustomerAutocomplete = null;
+var orderLinkedCustomerId = 0;
+var orderPendingCustomerPrompt = null;
 var orderProductAutocompleteInput = null;
 var orderProductAutocompleteItems = [];
 var orderProductAutocompleteIndex = -1;
@@ -851,13 +889,20 @@ function fillOrderOwners() {
         url: '/api/users/options',
         method: 'GET',
         success: function (data) {
-            var select = $('#orderOwner').empty();
+            var select = $('#orderOwner');
+            var selectedOwnerID = parseInt(select.val(), 10) || 0;
+            var selectedOwnerName = select.find('option:selected').text();
+            select.empty();
             select.append($('<option>').val('0').text('未分配'));
             (Array.isArray(data) ? data : []).forEach(function (user) {
                 select.append($('<option>').val(String(user.id)).text(user.name || user.username || ''));
             });
-            if (!orderIsEdit && window.CURRENT_USER && window.CURRENT_USER.id) {
-                setOrderOwner(window.CURRENT_USER.id, currentUserName());
+            if (!orderIsEdit) {
+                if (selectedOwnerID > 0) {
+                    setOrderOwner(selectedOwnerID, selectedOwnerName);
+                } else if (window.CURRENT_USER && window.CURRENT_USER.id) {
+                    setOrderOwner(window.CURRENT_USER.id, currentUserName());
+                }
             }
         }
     });
@@ -894,6 +939,44 @@ function setOrderCustomField(selectID, inputID, stored, presets) {
     }
 }
 
+function normalizeOrderCurrency(value) {
+    var currency = String(value || '').trim().toUpperCase();
+    return ORDER_CURRENCIES.indexOf(currency) >= 0 ? currency : 'CNY';
+}
+
+function normalizeOrderTradeTerms(value) {
+    var term = String(value || '').trim().toUpperCase();
+    return ORDER_TRADE_TERMS.indexOf(term) >= 0 ? term : '';
+}
+
+function orderPaymentSettlementFromCustomer(term) {
+    term = String(term || '').trim();
+    if (!term || term === '现结' || term === '现付') return '现付';
+    return term;
+}
+
+function setOrderDefaultOwner() {
+    var user = window.CURRENT_USER || {};
+    var userID = parseInt(user.id, 10) || 0;
+    if (userID > 0) {
+        setOrderOwner(userID, currentUserName());
+    } else {
+        setOrderOwner(0, '');
+    }
+}
+
+function resetOrderCustomerAutoFilledFields() {
+    $('#customerPhone').val('');
+    $('#customerAddress').val('');
+    $('#region').val('');
+    $('#currency').val('CNY');
+    $('#tradeTerms').val('');
+    $('#shippingMark').val('');
+    setOrderCustomField('paymentSettlement', 'paymentSettlementCustom', '现付', ['现付']);
+    setOrderDefaultOwner();
+    recalcOrderSummary();
+}
+
 function customerDisplay(customer) {
     var details = [];
     if (customer.code) details.push(customer.code);
@@ -901,17 +984,187 @@ function customerDisplay(customer) {
     return (customer.name || '') + (details.length ? '（' + details.join(' / ') + '）' : '');
 }
 
+function canManageOrderCustomerProfiles() {
+    return !!(window.PERMS && window.PERMS['customer:manage']);
+}
+
+function findOrderCustomer(id) {
+    id = parseInt(id, 10) || 0;
+    if (!id) return null;
+    for (var i = 0; i < orderCustomers.length; i++) {
+        if ((parseInt(orderCustomers[i].id, 10) || 0) === id) return orderCustomers[i];
+    }
+    return null;
+}
+
+function updateOrderCustomerHint() {
+    var hint = $('#orderCustomerHint');
+    if (!hint.length) return;
+    var id = parseInt($('#customerId').val(), 10) || 0;
+    hint.removeClass('text-success text-danger text-muted');
+    if (id > 0) {
+        var customer = findOrderCustomer(id);
+        hint.addClass('text-success');
+        if (customer) {
+            var details = [customer.name || '未命名客户'];
+            if (customer.code) details.push('档案编号 ' + customer.code);
+            hint.text('已关联客户档案：' + details.join(' · ') + '；已带入默认资料，均可按本单修改。');
+        } else {
+            hint.text('已关联客户档案；当前账号无法读取该档案详细资料。');
+        }
+        return;
+    }
+    hint.addClass('text-muted');
+    if (canManageOrderCustomerProfiles()) {
+        hint.text('未关联客户档案；正式提交订单时可选择是否加入客户档案。');
+    } else {
+        hint.text('未关联客户档案；当前账号无新建客户档案权限，提交时仅保存订单。');
+    }
+}
+
+function clearOrderCustomerLinkOnInput() {
+    var previousId = orderLinkedCustomerId;
+    orderLinkedCustomerId = 0;
+    $('#customerId').val('');
+    if (previousId > 0) {
+        resetOrderCustomerAutoFilledFields();
+    }
+    updateOrderCustomerHint();
+}
+
 function applyOrderCustomer(customer) {
     if (!customer) return;
-    $('#customerId').val(customer.id || 0);
+    orderLinkedCustomerId = parseInt(customer.id, 10) || 0;
+    $('#customerId').val(orderLinkedCustomerId || '');
     $('#customerName').val(customer.name || '');
     $('#customerPhone').val(customer.phone || '');
     $('#customerAddress').val(customer.address || '');
     $('#region').val(customer.country_region || '');
+    $('#currency').val(normalizeOrderCurrency(customer.currency));
+    $('#tradeTerms').val(normalizeOrderTradeTerms(customer.trade_terms));
+    $('#shippingMark').val(customer.shipping_mark || '');
+    setOrderCustomField('paymentSettlement', 'paymentSettlementCustom', orderPaymentSettlementFromCustomer(customer.payment_terms), ['现付']);
+    var customerOwnerID = parseInt(customer.owner_user_id, 10) || 0;
+    if (customerOwnerID > 0) {
+        setOrderOwner(customerOwnerID, customer.owner_name || '');
+    } else {
+        setOrderDefaultOwner();
+    }
+    recalcOrderSummary();
+    updateOrderCustomerHint();
+}
+
+function orderCustomerNameKey(value) {
+    return String(value || '').trim().toLowerCase();
+}
+
+function orderCustomerPhoneKey(value) {
+    return String(value || '').replace(/\D/g, '');
+}
+
+function findOrderCustomerMatches(name, phone) {
+    var nameKey = orderCustomerNameKey(name);
+    var phoneKey = orderCustomerPhoneKey(phone);
+    if (!nameKey && phoneKey.length < 6) return [];
+    var matches = orderCustomers.filter(function (customer) {
+        var sameName = !!nameKey && (
+            orderCustomerNameKey(customer.name) === nameKey ||
+            orderCustomerNameKey(customer.full_name) === nameKey
+        );
+        var samePhone = phoneKey.length >= 6 && orderCustomerPhoneKey(customer.phone) === phoneKey;
+        return sameName || samePhone;
+    });
+    matches.sort(function (a, b) {
+        var aPhone = phoneKey.length >= 6 && orderCustomerPhoneKey(a.phone) === phoneKey ? 0 : 1;
+        var bPhone = phoneKey.length >= 6 && orderCustomerPhoneKey(b.phone) === phoneKey ? 0 : 1;
+        if (aPhone !== bPhone) return aPhone - bPhone;
+        return (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0);
+    });
+    return matches.slice(0, 5);
+}
+
+function renderOrderCustomerPrompt(data) {
+    $('#orderCustomerPromptName').text(data.customer_name || '');
+    $('#orderCustomerPromptPhone').text(data.customer_phone || '未填写');
+    $('#orderCustomerPromptAddress').text(data.customer_address || '未填写');
+    $('#orderCustomerPromptRegion').text(data.region || '未填写');
+
+    var candidates = findOrderCustomerMatches(data.customer_name, data.customer_phone);
+    var section = $('#orderCustomerDuplicateSection');
+    var list = $('#orderCustomerDuplicateList').empty();
+    if (!candidates.length) {
+        section.addClass('d-none');
+        $('#orderCustomerCreateButton').text('加入档案并提交订单');
+        return;
+    }
+
+    section.removeClass('d-none');
+    candidates.forEach(function (customer) {
+        var item = $('<div>', { 'class': 'list-group-item d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2' });
+        var info = $('<div>', { 'class': 'text-break' });
+        $('<div>', { 'class': 'fw-semibold' }).text(customer.name || '未命名客户').appendTo(info);
+        var meta = [];
+        if (customer.code) meta.push('编号：' + customer.code);
+        if (customer.phone) meta.push('电话：' + customer.phone);
+        if (customer.address) meta.push('地址：' + customer.address);
+        $('<div>', { 'class': 'small text-muted' }).text(meta.join(' · ') || '暂无补充信息').appendTo(info);
+        item.append(info);
+        $('<button>', {
+            type: 'button',
+            'class': 'btn btn-sm btn-outline-primary flex-shrink-0 order-customer-link-candidate',
+            'data-customer-id': customer.id || 0
+        }).text('关联此档案').appendTo(item);
+        list.append(item);
+    });
+    $('#orderCustomerCreateButton').text('仍然新建档案并提交');
+}
+
+function openOrderCustomerPrompt(data) {
+    var deferred = $.Deferred();
+    renderOrderCustomerPrompt(data);
+    orderPendingCustomerPrompt = { data: data, deferred: deferred };
+    $('#orderCustomerPromptModal').modal('show');
+    return deferred.promise();
+}
+
+function chooseOrderCustomerAction(action, candidateID) {
+    if (!orderPendingCustomerPrompt) return;
+    var pending = orderPendingCustomerPrompt;
+    var data = pending.data;
+    if (action === 'link') {
+        var candidate = findOrderCustomer(candidateID);
+        if (!candidate) {
+            EntityEditor.notify('未找到所选客户档案，请返回修改后重试。', 'error');
+            return;
+        }
+        orderPendingCustomerPrompt = null;
+        data.customer_id = parseInt(candidate.id, 10) || 0;
+        data.customer_name = candidate.name || data.customer_name;
+        data.customer_action = 'link';
+    } else if (action === 'create') {
+        orderPendingCustomerPrompt = null;
+        data.customer_id = 0;
+        data.customer_action = 'create';
+    } else {
+        orderPendingCustomerPrompt = null;
+        data.customer_id = 0;
+        data.customer_action = 'none';
+    }
+    $('#orderCustomerPromptModal').modal('hide');
+    var request = submitOrderEditor(data);
+    if (!request || !request.done) {
+        pending.deferred.reject();
+        return;
+    }
+    request.done(function (response) {
+        pending.deferred.resolve(response);
+    }).fail(function (xhr) {
+        pending.deferred.reject(xhr);
+    });
 }
 
 function loadOrderCustomers() {
-    $.ajax({
+    return $.ajax({
         url: '/api/customers',
         method: 'GET',
         success: function (data) {
@@ -919,18 +1172,21 @@ function loadOrderCustomers() {
             if (!orderCustomerAutocomplete) {
                 orderCustomerAutocomplete = AutoComplete.create({
                     name: 'order_editor_customer',
-                    inputSelector: '#customerSearchInput',
+                    inputSelector: '#customerName',
                     hiddenSelector: '#customerId',
                     datalistSelector: '#customerAutocompleteOptions',
+                    allowUnknown: true,
                     getId: function (item) { return item.id; },
                     getDisplay: customerDisplay,
+                    getSelectedText: function (item) { return item.name || ''; },
                     getAliases: function (item) { return [item.name, item.code, item.phone, item.full_name]; },
                     sortItems: function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'); },
                     onSelect: function (item) { applyOrderCustomer(item); },
-                    onClear: function () { $('#customerId').val(''); }
+                    onClear: function () { clearOrderCustomerLinkOnInput(); }
                 });
             }
             orderCustomerAutocomplete.setItems(orderCustomers);
+            updateOrderCustomerHint();
         }
     });
 }
@@ -1587,6 +1843,30 @@ function collectOrderEditorData() {
     };
 }
 
+function submitOrderEditor(data) {
+    var updatingExistingOrder = orderIsEdit && !orderIsDraft;
+    return EntityEditor.save({
+        url: updatingExistingOrder ? '/api/orders/update' : '/api/orders',
+        data: data,
+        errorMessage: orderIsDraft ? '提交失败：' : (updatingExistingOrder ? '保存失败：' : '创建失败：'),
+        success: function (response) {
+            var message = '';
+            if (orderIsDraft) {
+                message = '订单提交成功，订单号：' + (response.order_no || '');
+            } else if (!orderIsEdit) {
+                message = '订单创建成功，订单号：' + (response.order_no || '');
+            } else {
+                message = '订单保存成功。';
+            }
+            if (response && response.customer_created) {
+                message += ' 已创建客户档案' + (response.customer_code ? '：' + response.customer_code : '') + '。';
+            }
+            EntityEditor.notify(message, 'success');
+            window.location.href = '/orders';
+        }
+    });
+}
+
 function saveOrderEditor() {
     var customerName = ($('#customerName').val() || '').trim();
     if (!customerName) {
@@ -1613,20 +1893,16 @@ function saveOrderEditor() {
     if (orderIsEdit) data.id = parseInt($('#orderId').val(), 10) || 0;
     if (orderIsDraft) data.save_as_draft = false;
 
-    var updatingExistingOrder = orderIsEdit && !orderIsDraft;
-    return EntityEditor.save({
-        url: updatingExistingOrder ? '/api/orders/update' : '/api/orders',
-        data: data,
-        errorMessage: orderIsDraft ? '提交失败：' : (updatingExistingOrder ? '保存失败：' : '创建失败：'),
-        success: function (response) {
-            if (orderIsDraft) {
-                EntityEditor.notify('订单提交成功，订单号：' + (response.order_no || ''), 'success');
-            } else if (!orderIsEdit) {
-                EntityEditor.notify('订单创建成功，订单号：' + (response.order_no || ''), 'success');
-            }
-            window.location.href = '/orders';
+    var submittingNewOrDraft = !orderIsEdit || orderIsDraft;
+    if (submittingNewOrDraft && data.customer_id <= 0) {
+        if (canManageOrderCustomerProfiles()) {
+            return openOrderCustomerPrompt(data);
         }
-    });
+        data.customer_action = 'none';
+        return submitOrderEditor(data);
+    }
+    if (data.customer_id > 0) data.customer_action = 'link';
+    return submitOrderEditor(data);
 }
 
 function saveOrderDraft() {
@@ -1663,12 +1939,13 @@ function loadOrderForEdit(id) {
             orderItemsReadOnly = !orderIsDraft;
             orderCanReviseBOM = !orderIsDraft && [0, 1, 2].indexOf(currentOrderStatus) >= 0;
             $('#orderId').val(order.id || id);
-            $('#customerId').val(order.customer_id || '');
-            $('#customerSearchInput').val(order.customer_name || '');
+            orderLinkedCustomerId = parseInt(order.customer_id, 10) || 0;
+            $('#customerId').val(orderLinkedCustomerId || '');
             $('#customerName').val(order.customer_name || '');
             $('#customerPhone').val(order.customer_phone || '');
             $('#customerAddress').val(order.customer_address || '');
             $('#region').val(order.region || '');
+            updateOrderCustomerHint();
             $('#orderDate').val(orderDateOnly(order.order_date));
             $('#expectedShippingDate').val(orderDateOnly(order.expected_shipping_date));
             $('#customerRequiredDate').val(orderDateOnly(order.customer_required_date));
@@ -1718,7 +1995,7 @@ $(document).ready(function () {
     syncOrderProductInputMode();
     orderIsEdit = EntityEditor.entityID('id') > 0;
     var ownersReady = fillOrderOwners();
-    loadOrderCustomers();
+    var customersReady = loadOrderCustomers();
     loadOrderProducts();
     $(document)
         .on('focus.orderProductAutocomplete', '.item-product-name', function () {
@@ -1846,10 +2123,22 @@ $(document).ready(function () {
         refreshOrderCustomField(this.id, map[this.id]);
     });
     $('#currency').on('change', recalcOrderSummary);
+    $('#orderCustomerPromptModal').on('hidden.bs.modal.orderCustomerPrompt', function () {
+        if (!orderPendingCustomerPrompt) return;
+        var pending = orderPendingCustomerPrompt;
+        orderPendingCustomerPrompt = null;
+        pending.deferred.reject();
+    });
+    $(document).on('click.orderCustomerPrompt', '.order-customer-link-candidate', function () {
+        var customerID = parseInt($(this).attr('data-customer-id'), 10) || 0;
+        if (customerID > 0) chooseOrderCustomerAction('link', customerID);
+    });
     EntityEditor.bindForm('#orderEditorForm', saveOrderEditor, { button: '#saveOrderButton' });
 
     if (orderIsEdit) {
-        ownersReady.always(function () { loadOrderForEdit(EntityEditor.entityID('id')); });
+        $.when(ownersReady, customersReady).always(function () {
+            loadOrderForEdit(EntityEditor.entityID('id'));
+        });
     } else {
         addOrderItem();
         var today = new Date();
@@ -1861,6 +2150,7 @@ $(document).ready(function () {
         setOrderCustomField('transportMethod', 'transportMethodCustom', '物流', ['物流','快递']);
         recalcOrderSummary();
         EntityEditor.markClean();
+        updateOrderCustomerHint();
     }
 });
 </script>

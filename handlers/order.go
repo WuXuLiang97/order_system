@@ -19,6 +19,7 @@ type OrderCreateRequest struct {
 	SaveAsDraft          bool              `json:"save_as_draft"`
 	CustomerName         string            `json:"customer_name"`
 	CustomerID           int               `json:"customer_id"`
+	CustomerAction       string            `json:"customer_action"`
 	OwnerUserID          int               `json:"owner_user_id"`
 	Region               string            `json:"region"`
 	CustomerAddress      string            `json:"customer_address"`
@@ -38,6 +39,94 @@ type OrderCreateRequest struct {
 	TransportMethod      string            `json:"transport_method"`
 	Remark               string            `json:"remark"`
 	Items                []OrderCreateItem `json:"items"`
+}
+
+const (
+	orderCustomerActionLink   = "link"
+	orderCustomerActionCreate = "create"
+	orderCustomerActionNone   = "none"
+)
+
+type orderCustomerQueryer interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// normalizeOrderCustomerAction 统一校验“关联已有客户 / 新建客户档案 / 仅提交订单”三种提交语义。
+func normalizeOrderCustomerAction(raw string, customerID int, saveAsDraft, canManage bool) (string, int, string) {
+	action := strings.ToLower(strings.TrimSpace(raw))
+	if action == "" {
+		if customerID > 0 {
+			action = orderCustomerActionLink
+		} else {
+			action = orderCustomerActionNone
+		}
+	}
+	switch action {
+	case orderCustomerActionLink:
+		if customerID <= 0 {
+			return "", http.StatusBadRequest, "关联已有客户时必须选择客户档案"
+		}
+	case orderCustomerActionCreate:
+		if customerID > 0 {
+			return "", http.StatusBadRequest, "关联已有客户与新建客户档案不能同时选择"
+		}
+		if saveAsDraft {
+			return "", http.StatusBadRequest, "保存草稿时不能同时创建客户档案"
+		}
+		if !canManage {
+			return "", http.StatusForbidden, "当前账号没有新建客户档案权限"
+		}
+	case orderCustomerActionNone:
+		if customerID > 0 {
+			return "", http.StatusBadRequest, "仅提交订单时不能同时关联客户档案"
+		}
+	default:
+		return "", http.StatusBadRequest, "客户档案操作方式不正确"
+	}
+	return action, 0, ""
+}
+
+func verifyOrderCustomerExists(q orderCustomerQueryer, customerID int) error {
+	if customerID <= 0 {
+		return nil
+	}
+	var id int
+	if err := q.QueryRow("SELECT id FROM customers WHERE id = ?", customerID).Scan(&id); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("关联的客户档案不存在")
+		}
+		return err
+	}
+	return nil
+}
+
+func customerCurrencyFromOrder(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if containsStr(models.Currencies, value) {
+		return value
+	}
+	return defaultCurrency
+}
+
+func customerTradeTermsFromOrder(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if containsStr(models.TradeTerms, value) {
+		return value
+	}
+	return ""
+}
+
+// customerPaymentTermsFromOrderSettlement 将订单结算方式反向映射为客户档案可维护的账期选项。
+func customerPaymentTermsFromOrderSettlement(settlement string) string {
+	settlement = strings.TrimSpace(settlement)
+	switch settlement {
+	case "", "现付":
+		return "现结"
+	}
+	if containsStr(models.PaymentTerms, settlement) {
+		return settlement
+	}
+	return "其他"
 }
 
 type OrderCreateItem struct {
@@ -180,6 +269,21 @@ func CreateOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	customerID := req.CustomerID
+	if customerID < 0 {
+		customerID = 0
+	}
+	user := CurrentUser(r)
+	customerAction, actionStatus, actionError := normalizeOrderCustomerAction(req.CustomerAction, customerID, req.SaveAsDraft, HasPermission(user, PermCustomerManage))
+	if actionError != "" {
+		writeJSONError(w, actionStatus, actionError)
+		return
+	}
+	if err := verifyOrderCustomerExists(tx, customerID); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	orderDateRaw, err := parsePurchaseDate(req.OrderDate)
 	if err != nil {
 		http.Error(w, "下单日期格式不正确", http.StatusBadRequest)
@@ -303,25 +407,54 @@ func CreateOrder(w http.ResponseWriter, r *http.Request) {
 
 	preparedBy := strings.TrimSpace(req.PreparedBy)
 	if preparedBy == "" {
-		if user := CurrentUser(r); user != nil {
+		if user != nil {
 			preparedBy = user.DisplayName
 			if preparedBy == "" {
 				preparedBy = user.Username
 			}
 		}
 	}
-	customerID := req.CustomerID
-	if customerID < 0 {
-		customerID = 0
-	}
 	ownerUserID := req.OwnerUserID
 	if ownerUserID < 0 {
 		ownerUserID = 0
 	}
-	if ownerUserID == 0 {
-		if user := CurrentUser(r); user != nil {
-			ownerUserID = user.ID
+	if ownerUserID == 0 && user != nil {
+		ownerUserID = user.ID
+	}
+
+	customerCreated := false
+	createdCustomerCode := ""
+	if customerAction == orderCustomerActionCreate {
+		if user == nil {
+			writeJSONError(w, http.StatusUnauthorized, "请先登录后再创建客户档案")
+			return
 		}
+		orderSettlement := orderOptionDefault(req.PaymentSettlement, "现付")
+		profileReq := customerReq{
+			Name:          customerName,
+			Phone:         strings.TrimSpace(req.CustomerPhone),
+			Address:       strings.TrimSpace(req.CustomerAddress),
+			Currency:      customerCurrencyFromOrder(req.Currency),
+			PaymentTerms:  customerPaymentTermsFromOrderSettlement(orderSettlement),
+			TradeTerms:    customerTradeTermsFromOrder(req.TradeTerms),
+			CountryRegion: strings.TrimSpace(req.Region),
+			ShippingMark:  strings.TrimSpace(req.ShippingMark),
+			OwnerUserID:   user.ID,
+		}
+		normalizeCustomerReq(&profileReq)
+		if err := validateCustomerReq(&profileReq); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		newCustomerID, newCustomerCode, err := models.AddCustomerTx(tx, customerFromReq(&profileReq), user.ID)
+		if err != nil {
+			log.Printf("创建订单时创建客户档案失败: %v", err)
+			writeJSONError(w, http.StatusInternalServerError, "创建客户档案失败，订单未提交，请重试")
+			return
+		}
+		customerID = int(newCustomerID)
+		createdCustomerCode = newCustomerCode
+		customerCreated = true
 	}
 
 	values := orderMainValues{
@@ -438,6 +571,9 @@ func CreateOrder(w http.ResponseWriter, r *http.Request) {
 		"message":             message,
 		"reserved_quantity":   reservedTotal,
 		"unreserved_quantity": unreservedTotal,
+		"customer_id":         customerID,
+		"customer_created":    customerCreated,
+		"customer_code":       createdCustomerCode,
 	})
 }
 
@@ -1182,6 +1318,8 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
 		ID                   int    `json:"id"`
 		CustomerName         string `json:"customer_name"`
 		CustomerID           int    `json:"customer_id"`
+		CustomerPhone        string `json:"customer_phone"`
+		CustomerAddress      string `json:"customer_address"`
 		OwnerUserID          int    `json:"owner_user_id"`
 		Region               string `json:"region"`
 		Currency             string `json:"currency"`
@@ -1208,6 +1346,9 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid order ID", http.StatusBadRequest)
 		return
 	}
+	req.CustomerName = strings.TrimSpace(req.CustomerName)
+	req.CustomerPhone = strings.TrimSpace(req.CustomerPhone)
+	req.CustomerAddress = strings.TrimSpace(req.CustomerAddress)
 	if req.CustomerName == "" {
 		http.Error(w, "Customer name is required", http.StatusBadRequest)
 		return
@@ -1263,7 +1404,8 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
 	var orderCreatedBy sql.NullInt64
 	var orderOwner sql.NullInt64
 	var currentStatus int
-	err = models.DB.QueryRow("SELECT status, created_by_user_id, owner_user_id FROM orders WHERE id = ?", req.ID).Scan(&currentStatus, &orderCreatedBy, &orderOwner)
+	var existingCustomerID int
+	err = models.DB.QueryRow("SELECT status, created_by_user_id, owner_user_id, customer_id FROM orders WHERE id = ?", req.ID).Scan(&currentStatus, &orderCreatedBy, &orderOwner, &existingCustomerID)
 	if err == sql.ErrNoRows {
 		http.Error(w, "Order not found", http.StatusNotFound)
 		return
@@ -1279,6 +1421,12 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "请通过创建订单页保存或提交草稿")
 		return
 	}
+	if customerID > 0 && customerID != existingCustomerID {
+		if err := verifyOrderCustomerExists(models.DB, customerID); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 
 	_, err = models.DB.Exec(`
         UPDATE orders SET
@@ -1286,6 +1434,8 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
             customer_id = ?,
             owner_user_id = ?,
             region = ?,
+            customer_address = ?,
+            customer_phone = ?,
             currency = ?,
             trade_terms = ?,
             shipping_mark = ?,
@@ -1301,7 +1451,7 @@ func UpdateOrder(w http.ResponseWriter, r *http.Request) {
             transport_method = ?,
             remark = ?
         WHERE id = ?
-    `, req.CustomerName, customerID, ownerUserID, req.Region, currency, tradeTerms, shippingMark, orderDate, expectedDate, customerRequiredDate, logisticsDays, req.PaymentStatus, preparedBy, paymentSettlement, freightPayment, freightRecovery, transportMethod, req.Remark, req.ID)
+    `, req.CustomerName, customerID, ownerUserID, req.Region, req.CustomerAddress, req.CustomerPhone, currency, tradeTerms, shippingMark, orderDate, expectedDate, customerRequiredDate, logisticsDays, req.PaymentStatus, preparedBy, paymentSettlement, freightPayment, freightRecovery, transportMethod, req.Remark, req.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

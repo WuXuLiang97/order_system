@@ -206,14 +206,25 @@ func backfillCustomerCodes() error {
 	return nil
 }
 
-// NextCustomerCode 生成下一个客户编号：KH + CN/FW + 4 位流水号。
-func NextCustomerCode(customerType string) (string, error) {
+type customerQueryRower interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+type customerExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func nextCustomerCode(q customerQueryRower, customerType string, forUpdate bool) (string, error) {
 	prefix := "KHCN"
 	if IsExportCustomerType(customerType) {
 		prefix = "KHFW"
 	}
+	query := "SELECT code FROM customers WHERE code LIKE ? ORDER BY code DESC LIMIT 1"
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
 	var code string
-	err := DB.QueryRow("SELECT code FROM customers WHERE code LIKE ? ORDER BY code DESC LIMIT 1", prefix+"%").Scan(&code)
+	err := q.QueryRow(query, prefix+"%").Scan(&code)
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
@@ -227,8 +238,32 @@ func NextCustomerCode(customerType string) (string, error) {
 	return fmt.Sprintf("%s%04d", prefix, maxSeq+1), nil
 }
 
+// NextCustomerCode 生成下一个客户编号：KH + CN/FW + 4 位流水号。
+func NextCustomerCode(customerType string) (string, error) {
+	return nextCustomerCode(DB, customerType, false)
+}
+
 func isDuplicateKeyErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "Duplicate entry")
+}
+
+func insertCustomerRecord(execer customerExecer, c Customer, code string, createdByUserID int) (int64, error) {
+	res, err := execer.Exec(`
+            INSERT INTO customers
+                (name, phone, address, code, full_name, customer_type, status, level,
+                 cooperation_modes, brand_names, target_markets, currency, payment_terms,
+                 trade_terms, country_region, invoice_info, shipping_mark, source,
+                 owner_user_id, risk_level, remark, created_by_user_id, updated_by_user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, c.Phone, c.Address, code, c.FullName, c.CustomerType, c.Status, c.Level,
+		JoinCSV(c.CooperationModes), JoinCSV(c.BrandNames), JoinCSV(c.TargetMarkets),
+		c.Currency, c.PaymentTerms, c.TradeTerms, c.CountryRegion, c.InvoiceInfo,
+		c.ShippingMark, c.Source, c.OwnerUserID, c.RiskLevel, c.Remark,
+		createdByUserID, createdByUserID)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 // GetAllCustomers 获取客户列表（含所属业务员名称）。
@@ -266,31 +301,44 @@ func GetCustomerByID(id int) (*Customer, error) {
 func AddCustomer(c Customer, createdByUserID int) (int64, string, error) {
 	for attempt := 0; attempt < 10; attempt++ {
 		code := strings.TrimSpace(c.Code)
-		if code == "" {
+		autoCode := code == ""
+		if autoCode {
 			generated, err := NextCustomerCode(c.CustomerType)
 			if err != nil {
 				return 0, "", err
 			}
 			code = generated
 		}
-		res, err := DB.Exec(`
-            INSERT INTO customers
-                (name, phone, address, code, full_name, customer_type, status, level,
-                 cooperation_modes, brand_names, target_markets, currency, payment_terms,
-                 trade_terms, country_region, invoice_info, shipping_mark, source,
-                 owner_user_id, risk_level, remark, created_by_user_id, updated_by_user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.Name, c.Phone, c.Address, code, c.FullName, c.CustomerType, c.Status, c.Level,
-			JoinCSV(c.CooperationModes), JoinCSV(c.BrandNames), JoinCSV(c.TargetMarkets),
-			c.Currency, c.PaymentTerms, c.TradeTerms, c.CountryRegion, c.InvoiceInfo,
-			c.ShippingMark, c.Source, c.OwnerUserID, c.RiskLevel, c.Remark,
-			createdByUserID, createdByUserID)
+		id, err := insertCustomerRecord(DB, c, code, createdByUserID)
 		if err == nil {
-			id, _ := res.LastInsertId()
 			return id, code, nil
 		}
-		if isDuplicateKeyErr(err) && strings.TrimSpace(c.Code) == "" {
+		if autoCode && isDuplicateKeyErr(err) {
 			continue // 并发撞号：重新生成
+		}
+		return 0, "", err
+	}
+	return 0, "", fmt.Errorf("生成客户编号失败，请重试")
+}
+
+// AddCustomerTx 在调用方事务内新增客户，供“提交订单并加入客户档案”等原子流程复用。
+func AddCustomerTx(tx *sql.Tx, c Customer, createdByUserID int) (int64, string, error) {
+	for attempt := 0; attempt < 10; attempt++ {
+		code := strings.TrimSpace(c.Code)
+		autoCode := code == ""
+		if autoCode {
+			generated, err := nextCustomerCode(tx, c.CustomerType, true)
+			if err != nil {
+				return 0, "", err
+			}
+			code = generated
+		}
+		id, err := insertCustomerRecord(tx, c, code, createdByUserID)
+		if err == nil {
+			return id, code, nil
+		}
+		if autoCode && isDuplicateKeyErr(err) {
+			continue
 		}
 		return 0, "", err
 	}
