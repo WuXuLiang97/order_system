@@ -8,6 +8,33 @@ import (
 	"order-system/models"
 )
 
+func TestNormalizePurchaseSummaryMonth(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 12, 0, 0, 0, time.Local)
+	tests := []struct {
+		name      string
+		input     string
+		wantMonth string
+		wantYear  string
+		wantAll   bool
+		wantValid bool
+	}{
+		{name: "default current month", input: "", wantMonth: "2026-12", wantYear: "2026", wantValid: true},
+		{name: "specific month", input: " 2025-07 ", wantMonth: "2025-07", wantYear: "2025", wantValid: true},
+		{name: "all months", input: "all", wantMonth: "all", wantAll: true, wantValid: true},
+		{name: "invalid month", input: "2025-13", wantValid: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			month, year, all, valid := normalizePurchaseSummaryMonth(tt.input, now)
+			if month != tt.wantMonth || year != tt.wantYear || all != tt.wantAll || valid != tt.wantValid {
+				t.Fatalf("normalizePurchaseSummaryMonth(%q) = (%q, %q, %v, %v), want (%q, %q, %v, %v)",
+					tt.input, month, year, all, valid, tt.wantMonth, tt.wantYear, tt.wantAll, tt.wantValid)
+			}
+		})
+	}
+}
+
 func TestPurchaseDraftAllowsIncompleteData(t *testing.T) {
 	req := purchaseOrderRequest{
 		SaveAsDraft: true,

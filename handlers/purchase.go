@@ -25,6 +25,7 @@ const (
 	purchaseStatusDraft             = 2
 	purchaseSummaryScopeArrived     = "arrived"
 	purchaseSummaryScopePaid        = "paid"
+	purchaseSummaryAllMonths        = "all"
 )
 
 var purchaseMaterialTypes = map[string]bool{
@@ -1081,22 +1082,32 @@ func purchaseSummaryCondition(scope string) string {
 	return "po.status = 1"
 }
 
-// GetPurchaseMaterialsSummary 获取指定月份和汇总项目下的采购金额与运费。
+func normalizePurchaseSummaryMonth(month string, now time.Time) (string, string, bool, bool) {
+	month = strings.TrimSpace(month)
+	if month == "" {
+		month = now.Format("2006-01")
+	}
+	if month == purchaseSummaryAllMonths {
+		return purchaseSummaryAllMonths, "", true, true
+	}
+	if _, err := time.Parse("2006-01", month); err != nil {
+		return "", "", false, false
+	}
+	return month, month[:4], false, true
+}
+
+// GetPurchaseMaterialsSummary 获取指定月份（或全部月份）和汇总项目下的采购金额与运费。
 func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
-	month := strings.TrimSpace(r.URL.Query().Get("month"))
-	if month == "" {
-		month = time.Now().Format("2006-01")
-	}
-	if _, err := time.Parse("2006-01", month); err != nil {
+	month, year, allMonths, valid := normalizePurchaseSummaryMonth(r.URL.Query().Get("month"), time.Now())
+	if !valid {
 		http.Error(w, "月份格式不正确", http.StatusBadRequest)
 		return
 	}
-	year := month[:4]
 	scope, ok := normalizePurchaseSummaryScope(r.URL.Query().Get("scope"))
 	if !ok {
 		http.Error(w, "汇总项目不正确", http.StatusBadRequest)
@@ -1104,14 +1115,24 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	summaryCondition := purchaseSummaryCondition(scope)
+	monthCondition := ""
+	yearCondition := ""
+	var monthlyArgs []interface{}
+	var yearlyArgs []interface{}
+	if !allMonths {
+		monthCondition = " AND DATE_FORMAT(po.purchase_date, '%Y-%m') = ?"
+		yearCondition = " AND DATE_FORMAT(po.purchase_date, '%Y') = ?"
+		monthlyArgs = []interface{}{month}
+		yearlyArgs = []interface{}{year}
+	}
 
 	var monthlyTotal float64
 	if err := models.DB.QueryRow(fmt.Sprintf(`
         SELECT COALESCE(SUM(pm.amount), 0)
         FROM purchase_orders po
         LEFT JOIN purchase_materials pm ON pm.purchase_order_id = po.id
-        WHERE %s AND DATE_FORMAT(po.purchase_date, '%%Y-%%m') = ?
-    `, summaryCondition), month).Scan(&monthlyTotal); err != nil {
+        WHERE %s%s
+    `, summaryCondition, monthCondition), monthlyArgs...).Scan(&monthlyTotal); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1121,20 +1142,20 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
         SELECT COALESCE(SUM(pm.amount), 0)
         FROM purchase_orders po
         LEFT JOIN purchase_materials pm ON pm.purchase_order_id = po.id
-        WHERE %s AND DATE_FORMAT(po.purchase_date, '%%Y') = ?
-    `, summaryCondition), year).Scan(&yearlyTotal); err != nil {
+        WHERE %s%s
+    `, summaryCondition, yearCondition), yearlyArgs...).Scan(&yearlyTotal); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	var monthlyFreight float64
-	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s AND DATE_FORMAT(po.purchase_date, '%%Y-%%m') = ?", summaryCondition), month).Scan(&monthlyFreight); err != nil {
+	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, monthCondition), monthlyArgs...).Scan(&monthlyFreight); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	var yearlyFreight float64
-	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s AND DATE_FORMAT(po.purchase_date, '%%Y') = ?", summaryCondition), year).Scan(&yearlyFreight); err != nil {
+	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, yearCondition), yearlyArgs...).Scan(&yearlyFreight); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1144,6 +1165,7 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 		"month":           month,
 		"year":            year,
 		"scope":           scope,
+		"all_months":      allMonths,
 		"monthly_total":   monthlyTotal,
 		"yearly_total":    yearlyTotal,
 		"monthly_freight": monthlyFreight,

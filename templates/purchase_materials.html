@@ -1,7 +1,13 @@
 {{define "content"}}
 <style>
+    :root {
+        --purchase-summary-height: 132px;
+    }
+    .site-footer {
+        padding-bottom: calc(var(--purchase-summary-height, 132px) + 1rem) !important;
+    }
     .purchase-sticky-scroll {
-        max-height: clamp(320px, calc(100vh - 220px), 720px);
+        max-height: clamp(280px, calc(100vh - var(--purchase-summary-height, 132px) - 220px), 680px);
         overflow: auto;
         overscroll-behavior: contain;
         border: 1px solid #e9ecef;
@@ -16,6 +22,85 @@
     .purchase-summary-table td {
         white-space: nowrap;
     }
+    .purchase-summary-dock {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 990;
+        padding: .35rem var(--page-gutter) .55rem;
+        pointer-events: none;
+        overflow-anchor: none;
+    }
+    .purchase-summary-panel {
+        width: 100%;
+        max-width: var(--page-content-max);
+        margin: 0 auto;
+        padding: .4rem .65rem .45rem;
+        border: 1px solid #d8e1ea;
+        border-radius: .85rem;
+        background: rgba(255, 255, 255, .97);
+        box-shadow: 0 12px 34px rgba(20, 30, 55, .15), 0 2px 8px rgba(20, 30, 55, .06);
+        backdrop-filter: blur(12px);
+        pointer-events: auto;
+    }
+    .purchase-summary-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        margin-bottom: .25rem;
+    }
+    .purchase-summary-heading {
+        display: inline-flex;
+        align-items: center;
+        gap: .4rem;
+        color: #1f2937;
+        font-size: .86rem;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .purchase-summary-period {
+        color: #6c757d;
+        font-size: .76rem;
+        white-space: nowrap;
+    }
+    .purchase-summary-scroll {
+        border: 1px solid #e7ecf1;
+        border-radius: .55rem;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+    }
+    .purchase-summary-table {
+        margin-bottom: 0;
+        font-size: .74rem;
+    }
+    .purchase-summary-table thead th {
+        padding: .2rem .45rem;
+        background: #f8f9fa;
+        color: #6c757d;
+        font-size: .68rem;
+        font-weight: 600;
+    }
+    .purchase-summary-table tbody th,
+    .purchase-summary-table tbody td {
+        padding: .22rem .45rem;
+        vertical-align: middle;
+    }
+    .purchase-summary-table tbody th {
+        color: #495057;
+        font-weight: 600;
+        background: #fff;
+    }
+    .purchase-summary-table thead th:first-child,
+    .purchase-summary-table tbody th {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+    }
+    .purchase-summary-table strong {
+        font-variant-numeric: tabular-nums;
+    }
     .table.purchase-sticky-table thead th {
         position: sticky;
         top: 0;
@@ -26,6 +111,9 @@
         box-shadow: 0 1px 0 rgba(0, 0, 0, .04);
         white-space: nowrap;
         vertical-align: middle;
+    }
+    .purchase-orders-table .purchase-cell-order {
+        font-size: .9rem;
     }
     .purchase-filter-bar {
         align-items: center;
@@ -189,7 +277,7 @@
             grid-area: order;
             padding-right: 2.5rem !important;
             color: #1f2937;
-            font-size: 1.02rem;
+            font-size: .94rem;
         }
         .purchase-cell-order .purchase-detail-toggle {
             min-width: 36px;
@@ -342,12 +430,36 @@
             background: #fff8e8 !important;
         }
         .purchase-demand-cell-cost { grid-area: cost; }
-        .purchase-summary-table {
-            font-size: .75rem;
+        .purchase-summary-dock {
+            padding: .35rem .55rem .5rem;
         }
-        .purchase-summary-table th,
-        .purchase-summary-table td {
-            padding: .4rem .35rem;
+        .purchase-summary-panel {
+            padding: .45rem .5rem .5rem;
+            border-radius: .75rem;
+        }
+        .purchase-summary-head {
+            gap: .4rem;
+            margin-bottom: .25rem;
+        }
+        .purchase-summary-heading {
+            font-size: .78rem;
+        }
+        .purchase-summary-period {
+            min-width: 0;
+            overflow: hidden;
+            font-size: .66rem;
+            text-overflow: ellipsis;
+        }
+        .purchase-summary-table {
+            font-size: .69rem;
+        }
+        .purchase-summary-table thead th,
+        .purchase-summary-table tbody th,
+        .purchase-summary-table tbody td {
+            padding: .25rem .35rem;
+        }
+        .purchase-summary-table thead th {
+            font-size: .65rem;
         }
     }
 </style>
@@ -430,8 +542,8 @@
                     <table class="table table-striped table-hover purchase-sticky-table purchase-orders-table" id="purchaseTable">
                         <thead>
                             <tr>
-                                <th>采购日期</th>
                                 <th>采购单号</th>
+                                <th>采购日期</th>
                                 <th>物料数</th>
                                 <th>采购数量</th>
                                 <th>采购金额</th>
@@ -449,46 +561,47 @@
                         <tbody id="purchaseTableBody"></tbody>
                     </table>
                 </div>
-                <div class="row mt-3 g-3 align-items-end">
-                    <div class="col-lg-3 col-md-4">
-                        <label class="form-label">汇总月份</label>
-                        <input type="month" id="summaryMonth" class="form-control">
-                    </div>
-                    <div class="col-lg-9 col-md-8">
-                        <div class="table-responsive">
-                            <table class="table table-sm table-bordered align-middle purchase-summary-table mb-0">
-                                <thead class="table-light">
-                                    <tr>
-                                        <th>汇总项目</th>
-                                        <th class="text-end">当月汇总金额</th>
-                                        <th class="text-end">当月运费</th>
-                                        <th class="text-end">年度汇总金额</th>
-                                        <th class="text-end">年度运费</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <th scope="row">已到货</th>
-                                        <td class="text-end"><strong id="arrivedMonthlyTotal" class="text-primary">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="arrivedMonthlyFreight" class="text-primary">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="arrivedYearlyTotal" class="text-success">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="arrivedYearlyFreight" class="text-success">¥0.00</strong></td>
-                                    </tr>
-                                    <tr>
-                                        <th scope="row">全部已付款</th>
-                                        <td class="text-end"><strong id="paidMonthlyTotal" class="text-primary">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="paidMonthlyFreight" class="text-primary">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="paidYearlyTotal" class="text-success">¥0.00</strong></td>
-                                        <td class="text-end"><strong id="paidYearlyFreight" class="text-success">¥0.00</strong></td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
             </div>
         </div>
     </div>
+</div>
+
+<div class="purchase-summary-dock" id="purchaseSummaryDock" aria-label="采购汇总">
+    <section class="purchase-summary-panel" aria-live="polite">
+        <div class="purchase-summary-head">
+            <div class="purchase-summary-heading"><i class="bi bi-calculator"></i><span>采购汇总</span></div>
+            <div class="purchase-summary-period" id="purchaseSummaryPeriod"></div>
+        </div>
+        <div class="purchase-summary-scroll">
+            <table class="table table-sm table-bordered align-middle purchase-summary-table mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>汇总项目</th>
+                        <th class="text-end" id="summaryMonthlyAmountHeading">当月汇总金额</th>
+                        <th class="text-end" id="summaryMonthlyFreightHeading">当月运费</th>
+                        <th class="text-end purchase-summary-yearly-col">年度汇总金额</th>
+                        <th class="text-end purchase-summary-yearly-col">年度运费</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">已到货</th>
+                        <td class="text-end"><strong id="arrivedMonthlyTotal" class="text-primary">¥0.00</strong></td>
+                        <td class="text-end"><strong id="arrivedMonthlyFreight" class="text-primary">¥0.00</strong></td>
+                        <td class="text-end purchase-summary-yearly-col"><strong id="arrivedYearlyTotal" class="text-success">¥0.00</strong></td>
+                        <td class="text-end purchase-summary-yearly-col"><strong id="arrivedYearlyFreight" class="text-success">¥0.00</strong></td>
+                    </tr>
+                    <tr>
+                        <th scope="row">全部已付款</th>
+                        <td class="text-end"><strong id="paidMonthlyTotal" class="text-primary">¥0.00</strong></td>
+                        <td class="text-end"><strong id="paidMonthlyFreight" class="text-primary">¥0.00</strong></td>
+                        <td class="text-end purchase-summary-yearly-col"><strong id="paidYearlyTotal" class="text-success">¥0.00</strong></td>
+                        <td class="text-end purchase-summary-yearly-col"><strong id="paidYearlyFreight" class="text-success">¥0.00</strong></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
 </div>
 
 <!-- 采购状态与付款快捷弹窗 -->
@@ -563,6 +676,21 @@ function currentMonth() {
     return currentDate().slice(0, 7);
 }
 
+function purchaseMonthFromURL() {
+    var params = new URLSearchParams(window.location.search || '');
+    if (!params.has('month')) return currentMonth();
+    var month = params.get('month') || '';
+    if (month === 'all') return '';
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : currentMonth();
+}
+
+function syncPurchaseMonthURL(month) {
+    if (!window.history || !window.history.replaceState) return;
+    var url = new URL(window.location.href);
+    url.searchParams.set('month', month || 'all');
+    window.history.replaceState(null, '', url.href);
+}
+
 function shiftMonth(month, amount) {
     var parts = String(month || currentMonth()).split('-');
     var year = parseInt(parts[0], 10);
@@ -620,14 +748,35 @@ function renderPurchaseMonthPicker(yearOverride) {
     }
 }
 
+function updatePurchaseSummaryPeriodDisplay(month) {
+    var isAll = !month;
+    var periodText = isAll
+        ? '全部月份 · 累计统计'
+        : purchaseMonthText(month) + ' · 年度按 ' + String(month).slice(0, 4) + ' 年统计';
+    $('#purchaseSummaryPeriod').text(periodText);
+    $('#summaryMonthlyAmountHeading').text(isAll ? '累计金额' : '当月汇总金额');
+    $('#summaryMonthlyFreightHeading').text(isAll ? '累计运费' : '当月运费');
+    $('.purchase-summary-yearly-col').toggleClass('d-none', isAll);
+}
+
+function syncPurchaseSummaryDockHeight() {
+    var dock = document.getElementById('purchaseSummaryDock');
+    if (!dock) return;
+    document.documentElement.style.setProperty('--purchase-summary-height', Math.ceil(dock.getBoundingClientRect().height) + 'px');
+}
+
 function setPurchaseMonthFilter(month, refresh) {
     month = month || '';
     $('#purchaseMonthFilter').val(month);
     $('#purchaseMonthLabel').text(purchaseMonthText(month));
     updatePurchaseMonthQuick(month);
     renderPurchaseMonthPicker();
+    updatePurchaseSummaryPeriodDisplay(month);
+    syncPurchaseSummaryDockHeight();
     if (refresh !== false) {
+        syncPurchaseMonthURL(month);
         applyPurchaseSearch();
+        loadSummary(month);
     }
 }
 
@@ -670,18 +819,23 @@ function setSummaryValues(prefix, res) {
     $('#' + prefix + 'YearlyFreight').text('¥' + parseFloat(res.yearly_freight || 0).toFixed(2));
 }
 
+var purchaseSummaryRequestId = 0;
+
 function loadSummary(month) {
-    month = month || $('#summaryMonth').val() || currentMonth();
-    var baseUrl = '/api/purchase-materials/summary?month=' + encodeURIComponent(month) + '&scope=';
+    var selectedMonth = month === undefined ? ($('#purchaseMonthFilter').val() || '') : (month || '');
+    var requestId = ++purchaseSummaryRequestId;
+    var baseUrl = '/api/purchase-materials/summary?month=' + encodeURIComponent(selectedMonth || 'all') + '&scope=';
     Promise.all(['arrived', 'paid'].map(function(scope) {
         return $.ajax({
             url: baseUrl + encodeURIComponent(scope),
             method: 'GET'
         });
     })).then(function(results) {
+        if (requestId !== purchaseSummaryRequestId) return;
         setSummaryValues('arrived', results[0]);
         setSummaryValues('paid', results[1]);
     }).catch(function(xhr) {
+        if (requestId !== purchaseSummaryRequestId) return;
         EntityEditor.notify('加载汇总金额失败：' + EntityEditor.parseJSONResponse(xhr, '请求失败'), 'error');
     });
 }
@@ -748,7 +902,7 @@ function savePurchaseQuickModal() {
             $('#purchaseQuickModal').modal('hide');
             loadPurchaseMaterials();
             loadPurchaseDemand();
-            loadSummary($('#summaryMonth').val());
+            loadSummary();
         },
         error: function (xhr) { EntityEditor.notify('保存失败：' + EntityEditor.parseJSONResponse(xhr, '请求失败'), 'error'); }
     });
@@ -987,9 +1141,16 @@ function loadPurchaseDemand() {
     });
 }
 
+var purchaseSummaryResizeObserver = null;
+
 $(document).ready(function() {
-    $('#summaryMonth').val(currentMonth());
-    setPurchaseMonthFilter(currentMonth(), false);
+    setPurchaseMonthFilter(purchaseMonthFromURL(), false);
+    if (window.ResizeObserver) {
+        purchaseSummaryResizeObserver = new ResizeObserver(syncPurchaseSummaryDockHeight);
+        purchaseSummaryResizeObserver.observe(document.getElementById('purchaseSummaryDock'));
+    } else {
+        $(window).on('resize', syncPurchaseSummaryDockHeight);
+    }
     loadPurchaseMaterials();
     loadPurchaseDemand();
     $('#searchPurchase').on('keyup', applyPurchaseSearch);
@@ -1028,9 +1189,6 @@ $(document).ready(function() {
         if (dropdown) dropdown.hide();
     });
     loadSummary();
-    $('#summaryMonth').on('change', function() {
-        loadSummary($(this).val());
-    });
 });
 
 
@@ -1043,7 +1201,7 @@ function deletePurchase(id) {
         method: 'POST',
         success: function() {
             alert('采购单删除成功');
-            loadSummary($('#summaryMonth').val());
+            loadSummary();
             loadPurchaseMaterials();
             loadPurchaseDemand();
         },

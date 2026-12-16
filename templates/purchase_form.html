@@ -524,6 +524,13 @@ function purchaseToday() {
     return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
 }
 
+function purchaseReturnURL(dateValue) {
+    var date = purchaseDateOnly(dateValue);
+    var month = date.slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return '/purchase-materials';
+    return '/purchase-materials?month=' + encodeURIComponent(month);
+}
+
 function materialDisplay(material) {
     var parts = [];
     if (material.spec) parts.push('规格：' + material.spec);
@@ -1016,7 +1023,7 @@ function savePurchaseEditor() {
         url: updatingExistingPurchase ? '/api/purchase-materials/update' : '/api/purchase-materials/add',
         data: data,
         errorMessage: purchaseIsDraft ? '提交失败：' : (updatingExistingPurchase ? '保存失败：' : '创建失败：'),
-        success: function () { window.location.href = '/purchase-materials'; }
+        success: function () { window.location.href = purchaseReturnURL(data.purchase_date); }
     });
 }
 
@@ -1034,7 +1041,7 @@ function savePurchaseDraft() {
         errorMessage: '草稿保存失败：',
         success: function (response) {
             EntityEditor.notify(response.message || '采购单草稿保存成功', 'success');
-            window.location.href = '/purchase-materials';
+            window.location.href = purchaseReturnURL(data.purchase_date);
         }
     });
     if (request && request.always) {
