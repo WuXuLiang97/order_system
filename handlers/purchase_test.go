@@ -35,6 +35,21 @@ func TestNormalizePurchaseSummaryMonth(t *testing.T) {
 	}
 }
 
+func TestPurchaseSummarySupplierCondition(t *testing.T) {
+	condition, args := purchaseSummarySupplierCondition("  供应商A  ")
+	if condition != " AND TRIM(po.supplier) = ?" {
+		t.Fatalf("unexpected supplier condition %q", condition)
+	}
+	if len(args) != 1 || args[0] != "供应商A" {
+		t.Fatalf("unexpected supplier args %#v", args)
+	}
+
+	condition, args = purchaseSummarySupplierCondition("   ")
+	if condition != "" || len(args) != 0 {
+		t.Fatalf("blank supplier should not add condition, got %q %#v", condition, args)
+	}
+}
+
 func TestPurchaseDraftAllowsIncompleteData(t *testing.T) {
 	req := purchaseOrderRequest{
 		SaveAsDraft: true,

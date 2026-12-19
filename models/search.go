@@ -53,6 +53,7 @@ var searchConfigs = map[string]searchConfig{
 		table:        "purchase_materials t",
 		titleExpr:    "t.material_name",
 		subtitleExpr: "CONCAT_WS(' / ', NULLIF(t.spec, ''), NULLIF(t.supplier, ''))",
+		parentExpr:   "t.purchase_order_id",
 	},
 }
 

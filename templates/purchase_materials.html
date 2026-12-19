@@ -61,8 +61,11 @@
         white-space: nowrap;
     }
     .purchase-summary-period {
+        min-width: 0;
+        overflow: hidden;
         color: #6c757d;
         font-size: .76rem;
+        text-overflow: ellipsis;
         white-space: nowrap;
     }
     .purchase-summary-scroll {
@@ -178,7 +181,116 @@
     .purchase-month-option.btn-primary.is-current::after {
         background: #fff;
     }
+
+    .purchase-supplier-filter {
+        position: relative;
+        flex: 0 0 auto;
+    }
+    .purchase-supplier-trigger {
+        min-width: 230px;
+        max-width: 300px;
+        height: 44px;
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        font-weight: 600;
+    }
+    .purchase-supplier-trigger-caption {
+        flex: 0 0 auto;
+        opacity: .82;
+    }
+    .purchase-supplier-trigger-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .purchase-supplier-menu {
+        width: min(340px, calc(100vw - 2rem));
+        padding: .75rem;
+        border: 1px solid #dbe2ea;
+        border-radius: .85rem;
+        box-shadow: 0 14px 34px rgba(20, 30, 55, .16);
+    }
+    .purchase-supplier-search {
+        position: relative;
+    }
+    .purchase-supplier-search > i {
+        position: absolute;
+        top: 50%;
+        left: .7rem;
+        color: #6c757d;
+        transform: translateY(-50%);
+        pointer-events: none;
+    }
+    .purchase-supplier-search .form-control {
+        padding-left: 2rem;
+    }
+    .purchase-supplier-options {
+        display: flex;
+        flex-direction: column;
+        gap: .15rem;
+        max-height: 260px;
+        margin-top: .55rem;
+        overflow-y: auto;
+    }
+    .purchase-supplier-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .65rem;
+        width: 100%;
+        padding: .55rem .65rem;
+        border: 0;
+        border-radius: .5rem;
+        background: transparent;
+        color: #212529;
+        text-align: left;
+    }
+    .purchase-supplier-option:hover,
+    .purchase-supplier-option:focus-visible {
+        background: #f1f5f9;
+        outline: none;
+    }
+    .purchase-supplier-option.active {
+        background: #eef5ff;
+        color: #0d6efd;
+        font-weight: 600;
+    }
+    .purchase-supplier-option .purchase-supplier-option-check {
+        flex: 0 0 auto;
+        opacity: 0;
+    }
+    .purchase-supplier-option.active .purchase-supplier-option-check {
+        opacity: 1;
+    }
+    .purchase-supplier-option-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .purchase-supplier-empty {
+        padding: .8rem .5rem;
+        color: #6c757d;
+        font-size: .875rem;
+        text-align: center;
+    }
+    .purchase-supplier-footer {
+        margin-top: .55rem;
+        padding-top: .55rem;
+        border-top: 1px solid #e9ecef;
+        text-align: right;
+    }
     @media (max-width: 767.98px) {
+        .purchase-supplier-filter,
+        .purchase-supplier-trigger {
+            width: 100%;
+            max-width: none;
+        }
+        .purchase-supplier-menu {
+            width: min(340px, calc(100vw - 1.5rem));
+        }
         .purchase-month-filter {
             width: 100%;
         }
@@ -508,7 +620,27 @@
                     </div>
                 </div>
                 <div class="purchase-filter-bar mb-3 d-flex gap-2 flex-wrap">
-                    <input type="text" id="searchPurchase" class="form-control" style="flex: 1 1 300px; max-width: 460px; min-width: 220px;" placeholder="搜索采购单号、物料名称或供应商...">
+                    <input type="text" id="searchPurchase" class="form-control" style="flex: 1 1 300px; max-width: 460px; min-width: 220px;" placeholder="搜索采购单号或物料名称...">
+                    <div class="dropdown purchase-supplier-filter">
+                        <button type="button" id="purchaseSupplierTrigger" class="btn btn-outline-secondary purchase-supplier-trigger dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="选择供应商">
+                            <span class="d-inline-flex align-items-center gap-2 overflow-hidden">
+                                <i class="bi bi-shop flex-shrink-0"></i>
+                                <span class="purchase-supplier-trigger-caption flex-shrink-0">供应商：</span>
+                                <span class="purchase-supplier-trigger-label" id="purchaseSupplierLabel">全部供应商</span>
+                            </span>
+                        </button>
+                        <div class="dropdown-menu purchase-supplier-menu" aria-labelledby="purchaseSupplierTrigger">
+                            <div class="purchase-supplier-search">
+                                <i class="bi bi-search"></i>
+                                <input type="search" id="purchaseSupplierSearch" class="form-control form-control-sm" placeholder="搜索供应商" autocomplete="off" aria-label="搜索供应商">
+                            </div>
+                            <div class="purchase-supplier-options" id="purchaseSupplierOptions" role="listbox" aria-label="供应商列表"></div>
+                            <div class="purchase-supplier-footer">
+                                <button type="button" class="btn btn-sm btn-link text-decoration-none" id="purchaseSupplierClear">清除供应商筛选</button>
+                            </div>
+                        </div>
+                        <input type="hidden" id="purchaseSupplierFilter" value="">
+                    </div>
                     <div class="purchase-month-filter">
                         <div class="btn-group purchase-month-quick" role="group" aria-label="采购月份快捷筛选">
                             <button type="button" class="btn btn-outline-primary" data-purchase-month-offset="0" aria-pressed="false">本月</button>
@@ -691,6 +823,28 @@ function syncPurchaseMonthURL(month) {
     window.history.replaceState(null, '', url.href);
 }
 
+function normalizePurchaseSupplier(value) {
+    return String(value == null ? '' : value).trim();
+}
+
+function purchaseSupplierFromURL() {
+    var params = new URLSearchParams(window.location.search || '');
+    return normalizePurchaseSupplier(params.get('supplier') || '');
+}
+
+function syncPurchaseSupplierURL(supplier) {
+    if (!window.history || !window.history.replaceState) return;
+    var url = new URL(window.location.href);
+    supplier = normalizePurchaseSupplier(supplier);
+    if (supplier) url.searchParams.set('supplier', supplier);
+    else url.searchParams.delete('supplier');
+    window.history.replaceState(null, '', url.href);
+}
+
+function currentPurchaseSupplier() {
+    return normalizePurchaseSupplier($('#purchaseSupplierFilter').val());
+}
+
 function shiftMonth(month, amount) {
     var parts = String(month || currentMonth()).split('-');
     var year = parseInt(parts[0], 10);
@@ -748,12 +902,13 @@ function renderPurchaseMonthPicker(yearOverride) {
     }
 }
 
-function updatePurchaseSummaryPeriodDisplay(month) {
+function updatePurchaseSummaryPeriodDisplay(month, supplier) {
     var isAll = !month;
+    var supplierText = supplier ? '供应商：' + supplier : '全部供应商';
     var periodText = isAll
-        ? '全部月份 · 累计统计'
-        : purchaseMonthText(month) + ' · 年度按 ' + String(month).slice(0, 4) + ' 年统计';
-    $('#purchaseSummaryPeriod').text(periodText);
+        ? '全部月份 · ' + supplierText + ' · 累计统计'
+        : purchaseMonthText(month) + ' · ' + supplierText + ' · 年度按 ' + String(month).slice(0, 4) + ' 年统计';
+    $('#purchaseSummaryPeriod').text(periodText).attr('title', periodText);
     $('#summaryMonthlyAmountHeading').text(isAll ? '累计金额' : '当月汇总金额');
     $('#summaryMonthlyFreightHeading').text(isAll ? '累计运费' : '当月运费');
     $('.purchase-summary-yearly-col').toggleClass('d-none', isAll);
@@ -771,13 +926,73 @@ function setPurchaseMonthFilter(month, refresh) {
     $('#purchaseMonthLabel').text(purchaseMonthText(month));
     updatePurchaseMonthQuick(month);
     renderPurchaseMonthPicker();
-    updatePurchaseSummaryPeriodDisplay(month);
+    updatePurchaseSummaryPeriodDisplay(month, currentPurchaseSupplier());
     syncPurchaseSummaryDockHeight();
     if (refresh !== false) {
         syncPurchaseMonthURL(month);
-        applyPurchaseSearch();
+        refreshPurchaseFilteredRows();
         loadSummary(month);
     }
+}
+
+var purchaseSupplierOptions = [];
+
+function appendPurchaseSupplierOption(host, supplier, label) {
+    var selected = currentPurchaseSupplier();
+    var active = supplier === selected;
+    var option = $('<button type="button" class="purchase-supplier-option"></button>')
+        .attr('data-supplier', supplier)
+        .attr('role', 'option')
+        .attr('aria-selected', active ? 'true' : 'false')
+        .toggleClass('active', active);
+    $('<span class="purchase-supplier-option-label"></span>').text(label).appendTo(option);
+    $('<i class="bi bi-check2 purchase-supplier-option-check" aria-hidden="true"></i>').appendTo(option);
+    host.append(option);
+}
+
+function renderPurchaseSupplierOptions() {
+    var host = $('#purchaseSupplierOptions').empty();
+    var keyword = ($('#purchaseSupplierSearch').val() || '').trim().toLocaleLowerCase();
+    var selected = currentPurchaseSupplier();
+    var suppliers = purchaseSupplierOptions.slice();
+    if (selected && suppliers.indexOf(selected) === -1) suppliers.unshift(selected);
+
+    if (!keyword || '全部供应商'.toLocaleLowerCase().indexOf(keyword) !== -1) {
+        appendPurchaseSupplierOption(host, '', '全部供应商');
+    }
+    suppliers.forEach(function(supplier) {
+        if (keyword && supplier.toLocaleLowerCase().indexOf(keyword) === -1) return;
+        appendPurchaseSupplierOption(host, supplier, supplier);
+    });
+
+    if (!host.children().length) {
+        host.append('<div class="purchase-supplier-empty">未找到匹配的供应商</div>');
+    }
+    $('#purchaseSupplierClear').toggleClass('d-none', !selected);
+}
+
+function setPurchaseSupplierFilter(supplier, refresh) {
+    supplier = normalizePurchaseSupplier(supplier);
+    $('#purchaseSupplierFilter').val(supplier);
+    $('#purchaseSupplierLabel').text(supplier || '全部供应商');
+    $('#purchaseSupplierTrigger')
+        .toggleClass('btn-primary', !!supplier)
+        .toggleClass('btn-outline-secondary', !supplier)
+        .attr('aria-label', '选择供应商，当前：' + (supplier || '全部供应商'));
+    renderPurchaseSupplierOptions();
+    updatePurchaseSummaryPeriodDisplay($('#purchaseMonthFilter').val() || '', supplier);
+    syncPurchaseSummaryDockHeight();
+    if (refresh !== false) {
+        syncPurchaseSupplierURL(supplier);
+        refreshPurchaseFilteredRows();
+        loadSummary(undefined, supplier);
+    }
+}
+
+function clearPurchaseSupplierFilter() {
+    setPurchaseSupplierFilter('');
+    var dropdown = bootstrap.Dropdown.getInstance(document.getElementById('purchaseSupplierTrigger'));
+    if (dropdown) dropdown.hide();
 }
 
 
@@ -821,13 +1036,21 @@ function setSummaryValues(prefix, res) {
 
 var purchaseSummaryRequestId = 0;
 
-function loadSummary(month) {
+function purchaseSummaryURL(month, supplier, scope) {
+    var params = new URLSearchParams();
+    params.set('month', month || 'all');
+    params.set('scope', scope);
+    if (supplier) params.set('supplier', supplier);
+    return '/api/purchase-materials/summary?' + params.toString();
+}
+
+function loadSummary(month, supplier) {
     var selectedMonth = month === undefined ? ($('#purchaseMonthFilter').val() || '') : (month || '');
+    var selectedSupplier = supplier === undefined ? currentPurchaseSupplier() : normalizePurchaseSupplier(supplier);
     var requestId = ++purchaseSummaryRequestId;
-    var baseUrl = '/api/purchase-materials/summary?month=' + encodeURIComponent(selectedMonth || 'all') + '&scope=';
     Promise.all(['arrived', 'paid'].map(function(scope) {
         return $.ajax({
-            url: baseUrl + encodeURIComponent(scope),
+            url: purchaseSummaryURL(selectedMonth, selectedSupplier, scope),
             method: 'GET'
         });
     })).then(function(results) {
@@ -913,11 +1136,18 @@ function loadPurchaseMaterials() {
         method: 'GET',
         success: function(data) {
             var tbody = $('#purchaseTableBody');
+            var supplierSet = {};
+            var supplierList = [];
             tbody.empty();
             (Array.isArray(data) ? data : []).forEach(function(order) {
                 var items = Array.isArray(order.items) ? order.items : [];
                 var purchaseDate = formatDate(order.purchase_date);
                 var purchaseMonth = purchaseDate === '-' ? '' : purchaseDate.slice(0, 7);
+                var supplier = normalizePurchaseSupplier(order.supplier);
+                if (supplier && !Object.prototype.hasOwnProperty.call(supplierSet, supplier)) {
+                    supplierSet[supplier] = true;
+                    supplierList.push(supplier);
+                }
                 var isDraft = Number(order.status) === 2;
                 var status = isDraft
                     ? '<span class="badge bg-light text-dark border">草稿</span>'
@@ -957,7 +1187,7 @@ function loadPurchaseMaterials() {
                 }
 
                 var mainRow = `
-                    <tr class="purchase-main-row" data-order-id="${order.id}" data-purchase-month="${escapePurchaseAttr(purchaseMonth)}">
+                    <tr class="purchase-main-row" data-order-id="${order.id}" data-purchase-month="${escapePurchaseAttr(purchaseMonth)}" data-supplier="${escapePurchaseAttr(supplier)}">
                         <td class="purchase-cell-order text-nowrap">
                             <button type="button" class="btn btn-sm btn-outline-secondary me-1 purchase-detail-toggle" data-order-id="${order.id}" onclick="togglePurchaseDetails(${order.id})" aria-expanded="false">
                                 <i class="bi bi-chevron-right"></i>
@@ -1004,6 +1234,10 @@ function loadPurchaseMaterials() {
                     </tr>`;
                 tbody.append(mainRow + detailRow);
             });
+            purchaseSupplierOptions = supplierList.sort(function(a, b) {
+                return a.localeCompare(b, 'zh-CN');
+            });
+            renderPurchaseSupplierOptions();
             applyPurchaseSearch();
         },
         error: function(xhr) {
@@ -1053,55 +1287,141 @@ function toggleAllPurchaseDetails() {
 
 var purchaseSearchTimer = null;
 var purchaseSearchOrder = null;
+var purchaseSearchKeyword = '';
+var purchaseSearchRequestId = 0;
+
 function applyPurchaseSearch() {
     var searchText = ($('#searchPurchase').val() || '').trim();
     clearTimeout(purchaseSearchTimer);
+    purchaseSearchRequestId += 1;
+    var requestId = purchaseSearchRequestId;
+    if (!searchText) {
+        purchaseSearchKeyword = '';
+        purchaseSearchOrder = null;
+        renderPurchaseSearchRows();
+        return;
+    }
     purchaseSearchTimer = setTimeout(function () {
-        if (!searchText) {
-            purchaseSearchOrder = null;
-            renderPurchaseSearchRows();
-            return;
-        }
-        $.ajax({url:'/api/search?type=purchase_material&limit=500&q=' + encodeURIComponent(searchText), method:'GET', success:function(results){
-            purchaseSearchOrder = {};
-            (results || []).forEach(function(item, index){
-                var orderID = String(item.parent_id || 0);
-                if (orderID !== '0' && !Object.prototype.hasOwnProperty.call(purchaseSearchOrder, orderID)) purchaseSearchOrder[orderID] = index;
-            });
-            renderPurchaseSearchRows();
-        }, error:function(){ purchaseSearchOrder = null; renderPurchaseSearchRows(); }});
+        $.ajax({
+            url: '/api/search?type=purchase_material&limit=500&q=' + encodeURIComponent(searchText),
+            method: 'GET',
+            success: function(results) {
+                if (requestId !== purchaseSearchRequestId) return;
+                purchaseSearchKeyword = searchText;
+                purchaseSearchOrder = {};
+                (results || []).forEach(function(item, index) {
+                    var orderID = String(item.parent_id || 0);
+                    if (orderID !== '0' && !Object.prototype.hasOwnProperty.call(purchaseSearchOrder, orderID)) {
+                        purchaseSearchOrder[orderID] = index;
+                    }
+                });
+                renderPurchaseSearchRows();
+            },
+            error: function() {
+                if (requestId !== purchaseSearchRequestId) return;
+                purchaseSearchKeyword = searchText;
+                purchaseSearchOrder = null;
+                renderPurchaseSearchRows();
+            }
+        });
     }, 220);
 }
+
+function refreshPurchaseFilteredRows() {
+    var searchText = ($('#searchPurchase').val() || '').trim();
+    if (!searchText) {
+        applyPurchaseSearch();
+        return;
+    }
+    if (purchaseSearchKeyword === searchText) {
+        renderPurchaseSearchRows();
+        return;
+    }
+    applyPurchaseSearch();
+}
+
+function purchaseRowMatchesFilters(mainRow, selectedMonth, selectedSupplier) {
+    var matchesMonth = !selectedMonth || mainRow.attr('data-purchase-month') === selectedMonth;
+    var matchesSupplier = !selectedSupplier || normalizePurchaseSupplier(mainRow.attr('data-supplier')) === selectedSupplier;
+    return matchesMonth && matchesSupplier;
+}
+
+function updatePurchaseEmptyState(visibleCount) {
+    var tbody = $('#purchaseTableBody');
+    tbody.find('.purchase-filter-empty-row').remove();
+    if (visibleCount > 0) return;
+    var hasOrders = tbody.find('.purchase-main-row').length > 0;
+    var hasFilters = !!(($('#searchPurchase').val() || '').trim() ||
+        ($('#purchaseMonthFilter').val() || '') ||
+        currentPurchaseSupplier());
+    var message = hasOrders && hasFilters ? '当前筛选条件下暂无采购订单' : '暂无采购订单';
+    var clearAction = hasOrders && hasFilters
+        ? '<div class="mt-2"><button type="button" class="btn btn-sm btn-outline-primary" onclick="clearPurchaseFilters()">清除筛选条件</button></div>'
+        : '';
+    tbody.append('<tr class="purchase-filter-empty-row"><td colspan="14" class="py-4 text-center text-muted">' + message + clearAction + '</td></tr>');
+}
+
 function renderPurchaseSearchRows() {
     var selectedMonth = $('#purchaseMonthFilter').val() || '';
+    var selectedSupplier = currentPurchaseSupplier();
     var tbody = $('#purchaseTableBody');
+    var visibleCount = 0;
+    tbody.find('.purchase-filter-empty-row').remove();
+
     if (!purchaseSearchOrder) {
-        tbody.find('.purchase-main-row').each(function(){
+        tbody.find('.purchase-main-row').each(function() {
             var mainRow = $(this);
             var orderID = mainRow.data('order-id');
             var detailRow = tbody.find('.purchase-detail-row[data-order-id="' + orderID + '"]');
-            var matchesMonth = !selectedMonth || mainRow.attr('data-purchase-month') === selectedMonth;
-            mainRow.toggle(matchesMonth);
-            if (!matchesMonth) detailRow.addClass('d-none');
-            else if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') detailRow.removeClass('d-none');
+            var matches = purchaseRowMatchesFilters(mainRow, selectedMonth, selectedSupplier);
+            mainRow.css('display', '').toggleClass('d-none', !matches);
+            if (!matches) {
+                detailRow.addClass('d-none');
+            } else {
+                visibleCount += 1;
+                if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') {
+                    detailRow.removeClass('d-none');
+                }
+            }
             mainRow.appendTo(tbody);
             detailRow.appendTo(tbody);
         });
+        updatePurchaseEmptyState(visibleCount);
         updatePurchaseToggleAllButton();
         return;
     }
+
     tbody.find('.purchase-main-row, .purchase-detail-row').addClass('d-none');
-    Object.keys(purchaseSearchOrder).sort(function(a,b){ return purchaseSearchOrder[a] - purchaseSearchOrder[b]; }).forEach(function(orderID){
+    Object.keys(purchaseSearchOrder).sort(function(a, b) {
+        return purchaseSearchOrder[a] - purchaseSearchOrder[b];
+    }).forEach(function(orderID) {
         var mainRow = tbody.find('.purchase-main-row[data-order-id="' + orderID + '"]');
+        if (!mainRow.length) return;
         var detailRow = tbody.find('.purchase-detail-row[data-order-id="' + orderID + '"]');
-        var matchesMonth = !selectedMonth || mainRow.attr('data-purchase-month') === selectedMonth;
-        if (matchesMonth) {
-            mainRow.removeClass('d-none').appendTo(tbody);
-            if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') detailRow.removeClass('d-none');
-            detailRow.appendTo(tbody);
+        if (!purchaseRowMatchesFilters(mainRow, selectedMonth, selectedSupplier)) return;
+        visibleCount += 1;
+        mainRow.removeClass('d-none').appendTo(tbody);
+        if (mainRow.find('.purchase-detail-toggle').attr('aria-expanded') === 'true') {
+            detailRow.removeClass('d-none');
         }
+        detailRow.appendTo(tbody);
     });
+    updatePurchaseEmptyState(visibleCount);
     updatePurchaseToggleAllButton();
+}
+
+function clearPurchaseFilters() {
+    $('#searchPurchase').val('');
+    clearTimeout(purchaseSearchTimer);
+    purchaseSearchRequestId += 1;
+    purchaseSearchOrder = null;
+    purchaseSearchKeyword = '';
+    setPurchaseMonthFilter('', false);
+    setPurchaseSupplierFilter('', false);
+    syncPurchaseMonthURL('');
+    syncPurchaseSupplierURL('');
+    renderPurchaseSearchRows();
+    loadSummary('');
 }
 
 
@@ -1144,6 +1464,7 @@ function loadPurchaseDemand() {
 var purchaseSummaryResizeObserver = null;
 
 $(document).ready(function() {
+    setPurchaseSupplierFilter(purchaseSupplierFromURL(), false);
     setPurchaseMonthFilter(purchaseMonthFromURL(), false);
     if (window.ResizeObserver) {
         purchaseSummaryResizeObserver = new ResizeObserver(syncPurchaseSummaryDockHeight);
@@ -1153,7 +1474,21 @@ $(document).ready(function() {
     }
     loadPurchaseMaterials();
     loadPurchaseDemand();
-    $('#searchPurchase').on('keyup', applyPurchaseSearch);
+    $('#searchPurchase').on('input', applyPurchaseSearch);
+    $('#purchaseSupplierTrigger').on('show.bs.dropdown', function() {
+        $('#purchaseSupplierSearch').val('');
+        renderPurchaseSupplierOptions();
+    });
+    $('#purchaseSupplierTrigger').on('shown.bs.dropdown', function() {
+        $('#purchaseSupplierSearch').trigger('focus');
+    });
+    $('#purchaseSupplierSearch').on('input', renderPurchaseSupplierOptions);
+    $('#purchaseSupplierOptions').on('click', '.purchase-supplier-option', function() {
+        setPurchaseSupplierFilter($(this).attr('data-supplier') || '');
+        var dropdown = bootstrap.Dropdown.getInstance(document.getElementById('purchaseSupplierTrigger'));
+        if (dropdown) dropdown.hide();
+    });
+    $('#purchaseSupplierClear').on('click', clearPurchaseSupplierFilter);
     $('.purchase-month-quick').on('click', 'button', function() {
         if (this.hasAttribute('data-purchase-month-clear')) {
             setPurchaseMonthFilter('');

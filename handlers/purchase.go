@@ -1096,7 +1096,15 @@ func normalizePurchaseSummaryMonth(month string, now time.Time) (string, string,
 	return month, month[:4], false, true
 }
 
-// GetPurchaseMaterialsSummary 获取指定月份（或全部月份）和汇总项目下的采购金额与运费。
+func purchaseSummarySupplierCondition(supplier string) (string, []interface{}) {
+	supplier = strings.TrimSpace(supplier)
+	if supplier == "" {
+		return "", nil
+	}
+	return " AND TRIM(po.supplier) = ?", []interface{}{supplier}
+}
+
+// GetPurchaseMaterialsSummary 获取指定月份（或全部月份）、供应商和汇总项目下的采购金额与运费。
 func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1113,18 +1121,24 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "汇总项目不正确", http.StatusBadRequest)
 		return
 	}
+	supplier := strings.TrimSpace(r.URL.Query().Get("supplier"))
 
 	summaryCondition := purchaseSummaryCondition(scope)
+	supplierCondition, supplierArgs := purchaseSummarySupplierCondition(supplier)
 	monthCondition := ""
 	yearCondition := ""
-	var monthlyArgs []interface{}
-	var yearlyArgs []interface{}
+	var monthArgs []interface{}
+	var yearArgs []interface{}
 	if !allMonths {
 		monthCondition = " AND DATE_FORMAT(po.purchase_date, '%Y-%m') = ?"
 		yearCondition = " AND DATE_FORMAT(po.purchase_date, '%Y') = ?"
-		monthlyArgs = []interface{}{month}
-		yearlyArgs = []interface{}{year}
+		monthArgs = []interface{}{month}
+		yearArgs = []interface{}{year}
 	}
+	monthlyFilterCondition := supplierCondition + monthCondition
+	yearlyFilterCondition := supplierCondition + yearCondition
+	monthlyArgs := append(append([]interface{}{}, supplierArgs...), monthArgs...)
+	yearlyArgs := append(append([]interface{}{}, supplierArgs...), yearArgs...)
 
 	var monthlyTotal float64
 	if err := models.DB.QueryRow(fmt.Sprintf(`
@@ -1132,7 +1146,7 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
         FROM purchase_orders po
         LEFT JOIN purchase_materials pm ON pm.purchase_order_id = po.id
         WHERE %s%s
-    `, summaryCondition, monthCondition), monthlyArgs...).Scan(&monthlyTotal); err != nil {
+    `, summaryCondition, monthlyFilterCondition), monthlyArgs...).Scan(&monthlyTotal); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1143,19 +1157,19 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
         FROM purchase_orders po
         LEFT JOIN purchase_materials pm ON pm.purchase_order_id = po.id
         WHERE %s%s
-    `, summaryCondition, yearCondition), yearlyArgs...).Scan(&yearlyTotal); err != nil {
+    `, summaryCondition, yearlyFilterCondition), yearlyArgs...).Scan(&yearlyTotal); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	var monthlyFreight float64
-	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, monthCondition), monthlyArgs...).Scan(&monthlyFreight); err != nil {
+	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, monthlyFilterCondition), monthlyArgs...).Scan(&monthlyFreight); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	var yearlyFreight float64
-	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, yearCondition), yearlyArgs...).Scan(&yearlyFreight); err != nil {
+	if err := models.DB.QueryRow(fmt.Sprintf("SELECT COALESCE(SUM(po.freight), 0) FROM purchase_orders po WHERE %s%s", summaryCondition, yearlyFilterCondition), yearlyArgs...).Scan(&yearlyFreight); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1165,6 +1179,7 @@ func GetPurchaseMaterialsSummary(w http.ResponseWriter, r *http.Request) {
 		"month":           month,
 		"year":            year,
 		"scope":           scope,
+		"supplier":        supplier,
 		"all_months":      allMonths,
 		"monthly_total":   monthlyTotal,
 		"yearly_total":    yearlyTotal,

@@ -12,6 +12,16 @@ func TestParseSearchTerms(t *testing.T) {
 	}
 }
 
+func TestPurchaseMaterialSearchConfigReturnsParentOrderID(t *testing.T) {
+	config, ok := searchConfigs["purchase_material"]
+	if !ok {
+		t.Fatal("purchase_material search config is missing")
+	}
+	if config.parentExpr != "t.purchase_order_id" {
+		t.Fatalf("purchase_material parentExpr = %q, want %q", config.parentExpr, "t.purchase_order_id")
+	}
+}
+
 func TestSanitizeFulltextTerm(t *testing.T) {
 	if got := sanitizeFulltextTerm("+5001-青*"); got != " 5001 青 " {
 		t.Fatalf("unexpected sanitize result: %q", got)
