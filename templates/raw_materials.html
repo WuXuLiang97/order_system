@@ -10,6 +10,20 @@
     cursor: pointer;
     margin-right: 4px;
 }
+.raw-material-spec-text {
+    display: block;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.raw-material-spec-full {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
 @media (max-width: 767.98px) {
     .raw-page-header {
         align-items: flex-start;
@@ -105,6 +119,18 @@
         grid-area: spec;
         color: #6c757d;
         font-size: .82rem;
+    }
+    .raw-material-spec-text {
+        display: -webkit-box;
+        max-width: none;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        text-overflow: clip;
+        white-space: normal;
+        word-break: break-word;
+        cursor: pointer;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
     }
     .raw-material-cell-stock { grid-area: stock; }
     .raw-material-cell-reserved { grid-area: reserved; }
@@ -476,6 +502,24 @@
     </div>
 </div>
 
+<!-- 查看完整规格型号 -->
+<div class="modal fade" id="viewMaterialSpecModal" tabindex="-1" aria-labelledby="viewMaterialSpecModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="viewMaterialSpecModalTitle">规格型号</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="viewMaterialSpecText" class="raw-material-spec-full"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- 入库/出库模态框 -->
 <div class="modal fade" id="stockModal" tabindex="-1">
     <div class="modal-dialog">
@@ -550,6 +594,21 @@ var addMaterialImages = [];
 var editMaterialImages = [];
 var batchMaterialImages = [];
 var rawMaterialBatchSeries = null;
+
+function escapeRawMaterialHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function viewMaterialSpec(trigger) {
+    var fullText = trigger.textContent || '-';
+    $('#viewMaterialSpecText').text(fullText);
+    $('#viewMaterialSpecModal').modal('show');
+}
 
 function materialImageList(prefix) {
     if (prefix === 'add') return addMaterialImages;
@@ -657,6 +716,7 @@ function loadMaterials() {
                         return `<img src="${url}" class="raw-material-image-thumb" onclick="viewMaterialImage('${url}')">`;
                     }).join('');
                 }
+                var specText = escapeRawMaterialHtml(m.spec || '-');
 
                 var actions = '';
                 if (window.PERMS && window.PERMS['material:manage']) {
@@ -672,7 +732,7 @@ function loadMaterials() {
                     <tr class="${statusClass} raw-material-row" data-material-id="${m.id}" data-search-order="${index}">
                         <td class="raw-material-cell-index">${index + 1}</td>
                         <td class="raw-material-cell-name" data-label="名称"><strong>${m.name}</strong>${(m.material_category === 'ink' || m.color_code) ? `<div class="small text-muted">${m.material_category === 'ink' ? '墨水 / ' : ''}${m.color_code || ''} ${m.color_name || ''}</div>` : ''}</td>
-                        <td class="raw-material-cell-spec" data-label="规格型号">${m.spec || '-'}</td>
+                        <td class="raw-material-cell-spec" data-label="规格型号"><span class="raw-material-spec-text" title="${specText}" onclick="viewMaterialSpec(this)">${specText}</span></td>
                         <td class="raw-material-cell-stock" data-label="实际库存">${Number(m.stock || 0).toFixed(3)}</td>
                         <td class="raw-material-cell-reserved" data-label="订单占用">${Number(m.reserved_stock || 0).toFixed(3)}</td>
                         <td class="raw-material-cell-available" data-label="可用库存"><span class="badge bg-${statusClass === 'table-danger' ? 'danger' : statusClass === 'table-warning' ? 'warning text-dark' : 'success'}">${available.toFixed(3)}</span></td>
