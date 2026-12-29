@@ -39,6 +39,7 @@ type ProductOutboundItem struct {
 	Unit            string  `json:"unit"`
 	Quantity        float64 `json:"quantity"`
 	OrderedQuantity float64 `json:"ordered_quantity"`
+	PackagingName   string  `json:"packaging_option_name"`
 }
 
 // EnsureProductOutboundTables 创建成品出库主表与明细表。
@@ -108,6 +109,7 @@ func EnsureProductOutboundTables() error {
             unit             VARCHAR(20) NOT NULL DEFAULT '' COMMENT '单位(快照)',
             quantity         DECIMAL(12,3) NOT NULL DEFAULT 0 COMMENT '出库数量',
             ordered_quantity DECIMAL(12,3) NOT NULL DEFAULT 0 COMMENT '订单数量快照',
+            packaging_option_name VARCHAR(100) NOT NULL DEFAULT '' COMMENT '订单包装方案快照',
             KEY idx_outbound (outbound_id),
             KEY idx_outbound_item_order_item (order_item_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='成品出库明细表'
@@ -118,6 +120,9 @@ func EnsureProductOutboundTables() error {
 		return err
 	}
 	if err := ensureColumn("product_outbound_items", "ordered_quantity", "DECIMAL(12,3) NOT NULL DEFAULT 0 COMMENT '订单数量快照'"); err != nil {
+		return err
+	}
+	if err := ensureColumn("product_outbound_items", "packaging_option_name", "VARCHAR(100) NOT NULL DEFAULT '' COMMENT '订单包装方案快照'"); err != nil {
 		return err
 	}
 	return ensureIndex("product_outbound_items", "idx_outbound_item_order_item", "order_item_id")
@@ -226,7 +231,7 @@ func GetProductOutboundsByOrder(orderID int) ([]ProductOutbound, error) {
 // GetProductOutboundItems 获取某张送货单的明细。
 func GetProductOutboundItems(outboundID int) ([]ProductOutboundItem, error) {
 	rows, err := DB.Query(`
-        SELECT id, outbound_id, order_item_id, product_id, product_name, spec, unit, quantity, ordered_quantity
+        SELECT id, outbound_id, order_item_id, product_id, product_name, spec, unit, quantity, ordered_quantity, packaging_option_name
         FROM product_outbound_items
         WHERE outbound_id = ?
         ORDER BY id ASC`, outboundID)
@@ -239,7 +244,7 @@ func GetProductOutboundItems(outboundID int) ([]ProductOutboundItem, error) {
 	for rows.Next() {
 		var it ProductOutboundItem
 		if err := rows.Scan(&it.ID, &it.OutboundID, &it.OrderItemID, &it.ProductID, &it.ProductName,
-			&it.Spec, &it.Unit, &it.Quantity, &it.OrderedQuantity); err != nil {
+			&it.Spec, &it.Unit, &it.Quantity, &it.OrderedQuantity, &it.PackagingName); err != nil {
 			return nil, err
 		}
 		list = append(list, it)

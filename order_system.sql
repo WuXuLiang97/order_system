@@ -8,12 +8,9 @@
 --   - BOM 用量：DECIMAL(10,3) 支持小数（如 0.1 升）
 -- =============================================
 
--- 1. 创建数据库（如果不存在）
-CREATE DATABASE IF NOT EXISTS order_system 
-    DEFAULT CHARSET utf8mb4 
-    COLLATE utf8mb4_unicode_ci;
-
-USE order_system;
+-- 1. 数据库由部署或测试环境显式选择。
+-- 为防止把旧脚本误导入正式库，这里不再包含 CREATE DATABASE / USE：
+-- 导入前必须先确认连接参数中的目标库名。
 
 -- 2. 删除已存在的表（按依赖顺序倒序删除）
 DROP TABLE IF EXISTS stocktake_items;

@@ -21,6 +21,8 @@ const (
 	MovementStocktakeOut      = "stocktake_out"
 	MovementSalesOut          = "sales_out"
 	MovementSalesOutReversal  = "sales_out_reversal"
+	MovementPackagingConsume  = "packaging_consume"
+	MovementPackagingReturn   = "packaging_return"
 	MovementAdjustment        = "adjustment"
 	MovementLegacyShortage    = "legacy_shortage"
 )
@@ -109,6 +111,7 @@ type PurchaseDemandItem struct {
 	ReservedStock     float64 `json:"reserved_stock"`
 	AvailableStock    float64 `json:"available_stock"`
 	ProductionDemand  float64 `json:"production_demand"`
+	PackagingDemand   float64 `json:"packaging_demand"`
 	InTransitPurchase float64 `json:"in_transit_purchase"`
 	SafetyStock       float64 `json:"safety_stock"`
 	NetDemand         float64 `json:"net_demand"`
@@ -600,6 +603,10 @@ func GetPurchaseDemand() ([]PurchaseDemandItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	packagingDemand, err := PackagingDemandFromOpenOrders()
+	if err != nil {
+		return nil, err
+	}
 	legacyRawShortages, err := loadLegacyShortages(InventoryItemRawMaterial)
 	if err != nil {
 		return nil, err
@@ -665,10 +672,11 @@ func GetPurchaseDemand() ([]PurchaseDemandItem, error) {
 		}
 		item.AvailableStock = canonicalQty(item.ActualStock - item.ReservedStock)
 		item.ProductionDemand = canonicalQty(rawDemand[item.RawMaterialID])
+		item.PackagingDemand = canonicalQty(packagingDemand[item.RawMaterialID])
 		item.InTransitPurchase = canonicalQty(
 			inTransitByRawMaterial[item.RawMaterialID] + inTransitByName[item.Name+"\x00"+item.Spec],
 		)
-		item.NetDemand = canonicalQty(item.AvailableStock + item.InTransitPurchase - item.ProductionDemand - item.SafetyStock)
+		item.NetDemand = canonicalQty(item.AvailableStock + item.InTransitPurchase - item.ProductionDemand - item.PackagingDemand - item.SafetyStock)
 		if item.NetDemand < 0 {
 			item.SuggestedPurchase = canonicalQty(-item.NetDemand)
 		}
@@ -720,11 +728,11 @@ func ListStockMovementsByReferenceTx(tx *sql.Tx, referenceType string, reference
 		       sm.occurred_at, sm.created_by_user_id, sm.remark, sm.created_at
 		FROM stock_movements sm
 		WHERE sm.reference_type = ? AND sm.reference_id = ? AND sm.movement_type = ?
-		  AND sm.quantity + COALESCE((
+		  AND ABS(sm.quantity + COALESCE((
 		      SELECT SUM(reversal.quantity)
 		      FROM stock_movements reversal
 		      WHERE reversal.reversal_of = sm.id
-		  ), 0) > 0.0005
+		  ), 0)) > 0.0005
 		ORDER BY sm.id ASC
 		FOR UPDATE
 	`, referenceType, referenceID, movementType)

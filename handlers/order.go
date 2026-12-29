@@ -130,31 +130,35 @@ func customerPaymentTermsFromOrderSettlement(settlement string) string {
 }
 
 type OrderCreateItem struct {
-	ProductID     int                   `json:"product_id"`
-	Quantity      int                   `json:"quantity"`
-	Price         *float64              `json:"price"`
-	InkSeriesID   int                   `json:"ink_series_id"`
-	BOMCustomized bool                  `json:"bom_customized"`
-	BOMNote       string                `json:"bom_note"`
-	BOM           []models.BOMInputItem `json:"bom"`
+	ProductID         int                   `json:"product_id"`
+	Quantity          int                   `json:"quantity"`
+	Price             *float64              `json:"price"`
+	InkSeriesID       int                   `json:"ink_series_id"`
+	PackagingOptionID int                   `json:"packaging_option_id"`
+	BOMCustomized     bool                  `json:"bom_customized"`
+	BOMNote           string                `json:"bom_note"`
+	BOM               []models.BOMInputItem `json:"bom"`
 }
 
 type orderItemView struct {
-	OrderItemID       int                       `json:"order_item_id"`
-	ProductID         int                       `json:"product_id"`
-	ProductName       string                    `json:"product_name"`
-	Spec              string                    `json:"spec"`
-	Unit              string                    `json:"unit"`
-	Quantity          int                       `json:"quantity"`
-	Price             float64                   `json:"price"`
-	InkSeriesID       int                       `json:"ink_series_id"`
-	InkSeriesCode     string                    `json:"ink_series_code"`
-	InkSeriesName     string                    `json:"ink_series_name"`
-	BOMCustomized     bool                      `json:"bom_customized"`
-	BOMNote           string                    `json:"bom_note"`
-	BOM               []models.OrderItemBOMLine `json:"bom"`
-	ShippedQuantity   float64                   `json:"shipped_quantity"`
-	RemainingQuantity float64                   `json:"remaining_quantity"`
+	OrderItemID         int                             `json:"order_item_id"`
+	ProductID           int                             `json:"product_id"`
+	ProductName         string                          `json:"product_name"`
+	Spec                string                          `json:"spec"`
+	Unit                string                          `json:"unit"`
+	Quantity            int                             `json:"quantity"`
+	Price               float64                         `json:"price"`
+	InkSeriesID         int                             `json:"ink_series_id"`
+	InkSeriesCode       string                          `json:"ink_series_code"`
+	InkSeriesName       string                          `json:"ink_series_name"`
+	BOMCustomized       bool                            `json:"bom_customized"`
+	BOMNote             string                          `json:"bom_note"`
+	BOM                 []models.OrderItemBOMLine       `json:"bom"`
+	ShippedQuantity     float64                         `json:"shipped_quantity"`
+	RemainingQuantity   float64                         `json:"remaining_quantity"`
+	PackagingOptionID   int                             `json:"packaging_option_id"`
+	PackagingOptionName string                          `json:"packaging_option_name"`
+	PackagingBOM        []models.OrderItemPackagingLine `json:"packaging_bom"`
 }
 
 type orderListRow struct {
@@ -172,13 +176,16 @@ type orderStockItem struct {
 const orderStatusDraft = 5
 
 type preparedOrderItem struct {
-	ProductID     int
-	Quantity      int
-	Price         float64
-	InkSeriesID   int
-	BOMCustomized bool
-	BOMNote       string
-	BOM           []models.BOMLine
+	ProductID           int
+	Quantity            int
+	Price               float64
+	InkSeriesID         int
+	BOMCustomized       bool
+	BOMNote             string
+	BOM                 []models.BOMLine
+	PackagingOptionID   int
+	PackagingOptionName string
+	PackagingBOM        []models.PackagingBOMItem
 }
 
 type orderMainValues struct {
@@ -392,10 +399,34 @@ func CreateOrder(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		packagingOption, packagingItems, err := models.ResolveOrderItemPackagingTx(tx, item.ProductID, item.PackagingOptionID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		packagingOptionID := 0
+		packagingOptionName := ""
+		if packagingOption != nil {
+			packagingOptionID = packagingOption.ID
+			packagingOptionName = packagingOption.Name
+		}
+		baseMaterialIDs := make(map[int]bool, len(bomLines))
+		for _, line := range bomLines {
+			baseMaterialIDs[line.RawMaterialID] = true
+		}
+		for _, item := range packagingItems {
+			if baseMaterialIDs[item.RawMaterialID] {
+				http.Error(w, fmt.Sprintf("包装材料「%s」已同时存在于生产 BOM，不能重复扣料，请先调整生产 BOM 或包装方案", item.RawMaterialName), http.StatusBadRequest)
+				return
+			}
+		}
+
 		items = append(items, preparedOrderItem{
 			ProductID: item.ProductID, Quantity: quantity, Price: price,
 			InkSeriesID: resolvedInkSeriesID, BOMCustomized: bomCustomized,
 			BOMNote: strings.TrimSpace(item.BOMNote), BOM: bomLines,
+			PackagingOptionID: packagingOptionID, PackagingOptionName: packagingOptionName,
+			PackagingBOM: packagingItems,
 		})
 		total += price * float64(quantity)
 	}
@@ -635,6 +666,9 @@ func updateOrderMainTx(tx *sql.Tx, orderID int, values orderMainValues, status i
 }
 
 func replaceOrderItemsTx(tx *sql.Tx, orderID int, items []preparedOrderItem, userID int) error {
+	if _, err := tx.Exec("DELETE FROM order_item_packaging_snapshot WHERE order_id = ?", orderID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM order_item_bom_snapshot WHERE order_id = ?", orderID); err != nil {
 		return err
 	}
@@ -643,9 +677,11 @@ func replaceOrderItemsTx(tx *sql.Tx, orderID int, items []preparedOrderItem, use
 	}
 	for _, item := range items {
 		result, err := tx.Exec(`INSERT INTO order_items
-			(order_id, product_id, quantity, price, ink_series_id, bom_customized, bom_note)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			orderID, item.ProductID, item.Quantity, item.Price, item.InkSeriesID, boolToInt(item.BOMCustomized), item.BOMNote)
+			(order_id, product_id, quantity, price, ink_series_id, bom_customized, bom_note,
+			 packaging_option_id, packaging_option_name)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			orderID, item.ProductID, item.Quantity, item.Price, item.InkSeriesID, boolToInt(item.BOMCustomized), item.BOMNote,
+			item.PackagingOptionID, item.PackagingOptionName)
 		if err != nil {
 			return err
 		}
@@ -660,6 +696,10 @@ func replaceOrderItemsTx(tx *sql.Tx, orderID int, items []preparedOrderItem, use
 		if err := models.InsertOrderItemBOMSnapshotTx(tx, orderID, int(orderItemID), item.ProductID, item.InkSeriesID, float64(item.Quantity), item.BOM, sourceType); err != nil {
 			return err
 		}
+		if err := models.InsertOrderItemPackagingSnapshotTx(tx, orderID, int(orderItemID), item.ProductID,
+			item.PackagingOptionID, item.PackagingOptionName, float64(item.Quantity), item.PackagingBOM); err != nil {
+			return err
+		}
 		if err := models.CaptureOrderItemBOMVersionTx(tx, orderID, int(orderItemID), "订单初始 BOM", userID, item.BOM); err != nil {
 			return err
 		}
@@ -668,6 +708,9 @@ func replaceOrderItemsTx(tx *sql.Tx, orderID int, items []preparedOrderItem, use
 }
 
 func replaceOrderItemsAndReserveTx(tx *sql.Tx, orderID int, items []preparedOrderItem, userID int) (float64, float64, error) {
+	if _, err := tx.Exec("DELETE FROM order_item_packaging_snapshot WHERE order_id = ?", orderID); err != nil {
+		return 0, 0, err
+	}
 	if _, err := tx.Exec("DELETE FROM order_item_bom_snapshot WHERE order_id = ?", orderID); err != nil {
 		return 0, 0, err
 	}
@@ -682,9 +725,11 @@ func replaceOrderItemsAndReserveTx(tx *sql.Tx, orderID int, items []preparedOrde
 	unreservedTotal := 0.0
 	for _, item := range items {
 		result, err := tx.Exec(`INSERT INTO order_items
-			(order_id, product_id, quantity, price, ink_series_id, bom_customized, bom_note)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			orderID, item.ProductID, item.Quantity, item.Price, item.InkSeriesID, boolToInt(item.BOMCustomized), item.BOMNote)
+			(order_id, product_id, quantity, price, ink_series_id, bom_customized, bom_note,
+			 packaging_option_id, packaging_option_name)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			orderID, item.ProductID, item.Quantity, item.Price, item.InkSeriesID, boolToInt(item.BOMCustomized), item.BOMNote,
+			item.PackagingOptionID, item.PackagingOptionName)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -707,13 +752,16 @@ func replaceOrderItemsAndReserveTx(tx *sql.Tx, orderID int, items []preparedOrde
 		if err := models.InsertOrderItemBOMSnapshotTx(tx, orderID, int(orderItemID), item.ProductID, item.InkSeriesID, float64(item.Quantity), item.BOM, sourceType); err != nil {
 			return 0, 0, err
 		}
+		if err := models.InsertOrderItemPackagingSnapshotTx(tx, orderID, int(orderItemID), item.ProductID,
+			item.PackagingOptionID, item.PackagingOptionName, float64(item.Quantity), item.PackagingBOM); err != nil {
+			return 0, 0, err
+		}
 		if err := models.CaptureOrderItemBOMVersionTx(tx, orderID, int(orderItemID), "订单初始 BOM", userID, item.BOM); err != nil {
 			return 0, 0, err
 		}
 	}
 	return reservedTotal, unreservedTotal, nil
 }
-
 func boolToInt(value bool) int {
 	if value {
 		return 1
@@ -860,6 +908,7 @@ func getOrderItems(orderID int) ([]orderItemView, error) {
                oi.ink_series_id, COALESCE(ins.code, '') AS ink_series_code,
                COALESCE(ins.name, '') AS ink_series_name, oi.bom_customized,
                COALESCE(oi.bom_note, '') AS bom_note,
+               oi.packaging_option_id, COALESCE(oi.packaging_option_name, '') AS packaging_option_name,
                COALESCE(SUM(poi.quantity), 0) AS shipped_quantity
         FROM order_items oi
         JOIN products p ON oi.product_id = p.id
@@ -867,7 +916,8 @@ func getOrderItems(orderID int) ([]orderItemView, error) {
         LEFT JOIN product_outbound_items poi ON poi.order_item_id = oi.id
         WHERE oi.order_id = ?
         GROUP BY oi.id, oi.product_id, oi.quantity, oi.price, p.name, p.spec, p.unit,
-                 oi.ink_series_id, ins.code, ins.name, oi.bom_customized, oi.bom_note
+                 oi.ink_series_id, ins.code, ins.name, oi.bom_customized, oi.bom_note,
+                 oi.packaging_option_id, oi.packaging_option_name
     `, orderID)
 	if err != nil {
 		return nil, err
@@ -878,7 +928,8 @@ func getOrderItems(orderID int) ([]orderItemView, error) {
 		var it orderItemView
 		var customized int
 		if err := rows.Scan(&it.OrderItemID, &it.ProductID, &it.Quantity, &it.Price, &it.ProductName, &it.Spec, &it.Unit,
-			&it.InkSeriesID, &it.InkSeriesCode, &it.InkSeriesName, &customized, &it.BOMNote, &it.ShippedQuantity); err != nil {
+			&it.InkSeriesID, &it.InkSeriesCode, &it.InkSeriesName, &customized, &it.BOMNote,
+			&it.PackagingOptionID, &it.PackagingOptionName, &it.ShippedQuantity); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -902,19 +953,27 @@ func getOrderItems(orderID int) ([]orderItemView, error) {
 			return nil, err
 		}
 		items[i].BOM = bomLines
+		packagingLines, err := models.GetOrderItemPackagingSnapshot(items[i].OrderItemID)
+		if err != nil {
+			return nil, err
+		}
+		items[i].PackagingBOM = packagingLines
 	}
 	return items, nil
 }
 
 type orderShipmentItemView struct {
-	OrderItemID       int     `json:"order_item_id"`
-	ProductID         int     `json:"product_id"`
-	ProductName       string  `json:"product_name"`
-	Spec              string  `json:"spec"`
-	Unit              string  `json:"unit"`
-	Quantity          float64 `json:"quantity"`
-	ShippedQuantity   float64 `json:"shipped_quantity"`
-	RemainingQuantity float64 `json:"remaining_quantity"`
+	OrderItemID         int                             `json:"order_item_id"`
+	ProductID           int                             `json:"product_id"`
+	ProductName         string                          `json:"product_name"`
+	Spec                string                          `json:"spec"`
+	Unit                string                          `json:"unit"`
+	Quantity            float64                         `json:"quantity"`
+	ShippedQuantity     float64                         `json:"shipped_quantity"`
+	RemainingQuantity   float64                         `json:"remaining_quantity"`
+	PackagingOptionID   int                             `json:"packaging_option_id"`
+	PackagingOptionName string                          `json:"packaging_option_name"`
+	PackagingBOM        []models.OrderItemPackagingLine `json:"packaging_bom"`
 }
 
 type shippableOrderView struct {
@@ -932,33 +991,51 @@ type shippableOrderView struct {
 func loadOrderShipmentItems(orderID int) ([]orderShipmentItemView, error) {
 	rows, err := models.DB.Query(`
         SELECT oi.id, oi.product_id, p.name, COALESCE(p.spec, ''), COALESCE(p.unit, ''),
-               oi.quantity, COALESCE(SUM(poi.quantity), 0) AS shipped_quantity
+               oi.quantity, COALESCE(SUM(poi.quantity), 0) AS shipped_quantity,
+               oi.packaging_option_id, COALESCE(oi.packaging_option_name, '')
         FROM order_items oi
         JOIN products p ON p.id = oi.product_id
         LEFT JOIN product_outbound_items poi ON poi.order_item_id = oi.id
         WHERE oi.order_id = ?
-        GROUP BY oi.id, oi.product_id, p.name, p.spec, p.unit, oi.quantity
+        GROUP BY oi.id, oi.product_id, p.name, p.spec, p.unit, oi.quantity,
+                 oi.packaging_option_id, oi.packaging_option_name
         ORDER BY oi.id ASC
     `, orderID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	var items []orderShipmentItemView
 	for rows.Next() {
 		var item orderShipmentItemView
 		if err := rows.Scan(&item.OrderItemID, &item.ProductID, &item.ProductName, &item.Spec,
-			&item.Unit, &item.Quantity, &item.ShippedQuantity); err != nil {
+			&item.Unit, &item.Quantity, &item.ShippedQuantity,
+			&item.PackagingOptionID, &item.PackagingOptionName); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		item.RemainingQuantity = item.Quantity - item.ShippedQuantity
 		if item.RemainingQuantity < 0 {
 			item.RemainingQuantity = 0
 		}
+		item.PackagingBOM = []models.OrderItemPackagingLine{}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		lines, err := models.GetOrderItemPackagingSnapshot(items[i].OrderItemID)
+		if err != nil {
+			return nil, err
+		}
+		items[i].PackagingBOM = lines
+	}
+	return items, nil
 }
 
 // ListShippableOrders 获取可生成送货单的订单。
@@ -1526,7 +1603,8 @@ func OrderDetailPage(w http.ResponseWriter, r *http.Request) {
         SELECT oi.product_id, oi.quantity, oi.price, p.name AS product_name,
                COALESCE(p.spec, '') AS spec, COALESCE(p.unit, '') AS unit,
                oi.ink_series_id, COALESCE(ins.code, '') AS ink_series_code,
-               COALESCE(ins.name, '') AS ink_series_name
+               COALESCE(ins.name, '') AS ink_series_name,
+               COALESCE(oi.packaging_option_name, '') AS packaging_option_name
         FROM order_items oi
         JOIN products p ON oi.product_id = p.id
         LEFT JOIN ink_series ins ON ins.id = oi.ink_series_id
@@ -1546,13 +1624,14 @@ func OrderDetailPage(w http.ResponseWriter, r *http.Request) {
 		InkSeriesID   int
 		InkSeriesCode string
 		InkSeriesName string
+		PackagingName string
 		Quantity      int
 		Price         float64
 	}
 	var items []Item
 	for rows.Next() {
 		var it Item
-		if err := rows.Scan(&it.ProductID, &it.Quantity, &it.Price, &it.ProductName, &it.Spec, &it.Unit, &it.InkSeriesID, &it.InkSeriesCode, &it.InkSeriesName); err != nil {
+		if err := rows.Scan(&it.ProductID, &it.Quantity, &it.Price, &it.ProductName, &it.Spec, &it.Unit, &it.InkSeriesID, &it.InkSeriesCode, &it.InkSeriesName, &it.PackagingName); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

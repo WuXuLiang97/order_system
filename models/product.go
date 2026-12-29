@@ -104,6 +104,9 @@ func AddProductWithConfig(name, spec, unit, packaging string, stock int, price f
 	if err != nil {
 		return 0, err
 	}
+	if err := ensureBarePackagingOptionForProduct(tx, int(id)); err != nil {
+		return 0, err
+	}
 	if stock > 0 {
 		if _, err := ApplyStockDeltaTx(tx, StockMovementInput{
 			ItemType:      InventoryItemProduct,

@@ -53,6 +53,8 @@
                         <option value="manual_out">手工出库</option>
                         <option value="production_consume">生产领料</option>
                         <option value="sales_out">销售出库</option>
+                        <option value="packaging_consume">订单包装耗用</option>
+                        <option value="packaging_return">订单包装冲回</option>
                         <option value="stocktake_out">盘点盘亏</option>
                     </select>
                 </div>
@@ -204,7 +206,8 @@ function invMovementLabel(type) {
         opening: '期初库存', purchase_in: '采购入库', production_in: '生产入库',
         manual_in: '手工入库', stocktake_in: '盘点盘盈', sales_out_reversal: '销售出库冲回',
         adjustment: '库存调整', manual_out: '手工出库', production_consume: '生产领料',
-        sales_out: '销售出库', stocktake_out: '盘点盘亏', legacy_shortage: '历史缺口'
+        sales_out: '销售出库', stocktake_out: '盘点盘亏', legacy_shortage: '历史缺口',
+        packaging_consume: '订单包装耗用', packaging_return: '订单包装冲回'
     };
     return labels[type] || type || '-';
 }

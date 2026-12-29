@@ -632,6 +632,9 @@ func CreateProductSeries(code, name string, colorCount, defaultInkSeriesID int, 
 			if err != nil {
 				return 0, nil, err
 			}
+			if err := ensureBarePackagingOptionForProduct(tx, int(productID)); err != nil {
+				return 0, nil, fmt.Errorf("初始化产品裸包方案失败: %w", err)
+			}
 			productIDs = append(productIDs, int(productID))
 		}
 	}

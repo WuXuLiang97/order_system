@@ -117,6 +117,7 @@ func TestPageTemplates(t *testing.T) {
 			Spec          string
 			Unit          string
 			InkSeriesName string
+			PackagingName string
 			Quantity      int
 			Price         float64
 		}
@@ -131,9 +132,10 @@ func TestPageTemplates(t *testing.T) {
 			Spec          string
 			Unit          string
 			InkSeriesName string
+			PackagingName string
 			Quantity      int
 			Price         float64
-		}{{ProductID: 1, ProductName: "产品A", Spec: "A型", Unit: "个", InkSeriesName: "5001", Quantity: 2, Price: 50}},
+		}{{ProductID: 1, ProductName: "产品A", Spec: "A型", Unit: "个", InkSeriesName: "5001", PackagingName: "彩盒", Quantity: 2, Price: 50}},
 		Outbounds:     []models.ProductOutbound{},
 		Now:           time.Now(),
 		TotalQuantity: 2,

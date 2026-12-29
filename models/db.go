@@ -25,6 +25,9 @@ func InitDB(dataSourceName string) {
 	if err = EnsureUserPermissions(); err != nil {
 		log.Fatal(err)
 	}
+	if err = EnsureCoreBusinessTables(); err != nil {
+		log.Fatal(err)
+	}
 	if err = ensureProductAndMaterialColumns(); err != nil {
 		log.Fatal(err)
 	}
@@ -62,6 +65,9 @@ func InitDB(dataSourceName string) {
 		log.Fatal(err)
 	}
 	if err = EnsureBOMConfiguration(); err != nil {
+		log.Fatal(err)
+	}
+	if err = EnsurePackagingTables(); err != nil {
 		log.Fatal(err)
 	}
 	if err = EnsureInventoryAccounting(); err != nil {

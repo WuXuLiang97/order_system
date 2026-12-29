@@ -847,15 +847,25 @@ function buildOutboundRow() {
     </div>`;
 }
 function buildOrderShipmentRow(item) {
+    var packagingName = item.packaging_option_name || '未配置（历史）';
+    var packageLines = Array.isArray(item.packaging_bom) ? item.packaging_bom : [];
+    var packageHint = packageLines.length
+        ? packageLines.map(function (line) { return (line.raw_material_name || ('包材#' + line.raw_material_id)) + ' × ' + qtyText(Number(line.quantity_per_unit || 0) * Number(item.remaining_quantity || 0)); }).join('、')
+        : (packagingName === '裸包' ? '不扣包装材料' : '');
     return `<div class="row mb-2 outbound-row order-shipment-row align-items-end">
         <input type="hidden" class="outbound-order-item-id" value="${item.order_item_id}">
         <input type="hidden" class="outbound-product-id" value="${item.product_id}">
-        <div class="col-md-3">
+        <div class="col-md-2">
             <label class="form-label small text-muted">产品</label>
             <input type="text" class="form-control" value="${escapeOut(item.product_name)}" readonly>
         </div>
         <div class="col-md-2">
-            <label class="form-label small text-muted">规格型号</label>
+            <label class="form-label small text-muted">包装方案</label>
+            <input type="text" class="form-control" value="${escapeOut(packagingName)}" readonly>
+            ${packageHint ? '<div class="small text-muted mt-1">剩余需扣：' + escapeOut(packageHint) + '</div>' : ''}
+        </div>
+        <div class="col-md-1">
+            <label class="form-label small text-muted">规格</label>
             <input type="text" class="form-control" value="${escapeOut(item.spec || '-')}" readonly>
         </div>
         <div class="col-md-1">
@@ -877,7 +887,6 @@ function buildOrderShipmentRow(item) {
         <div class="col-md-2 text-muted small pt-4">不发货的明细留空即可</div>
     </div>`;
 }
-
 function addOutboundRow() {
     if (outboundOrderID) return;
     $('#outboundItems').append(buildOutboundRow());
@@ -1194,7 +1203,7 @@ function submitLogistics() {
 }
 
 function deleteOutbound(id) {
-    if (!confirm('确定删除该出库记录吗？删除后对应成品库存将自动回补，关联订单状态也会重新计算。')) return;
+    if (!confirm('确定删除该出库记录吗？删除后对应成品库存和已扣包装材料将自动回补，关联订单状态也会重新计算。')) return;
     $.ajax({
         url: '/api/outbounds/delete?id=' + id,
         method: 'POST',

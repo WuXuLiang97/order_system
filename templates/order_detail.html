@@ -270,14 +270,15 @@
         <table>
             <thead>
                 <tr>
-                    <th style="width:6%;">序号</th>
-                    <th style="width:24%;" class="text-left">产品名称</th>
-                    <th style="width:12%;">墨水系列</th>
-                    <th style="width:14%;" class="text-left">规格型号</th>
-                    <th style="width:10%;">单位</th>
-                    <th style="width:12%;">单价</th>
-                    <th style="width:10%;">数量</th>
-                    <th style="width:14%;">小计</th>
+                    <th style="width:5%;">序号</th>
+                    <th style="width:21%;" class="text-left">产品名称</th>
+                    <th style="width:11%;">包装方案</th>
+                    <th style="width:11%;">墨水系列</th>
+                    <th style="width:12%;" class="text-left">规格型号</th>
+                    <th style="width:7%;">单位</th>
+                    <th style="width:10%;">单价</th>
+                    <th style="width:8%;">数量</th>
+                    <th style="width:11%;">小计</th>
                 </tr>
             </thead>
             <tbody>
@@ -285,6 +286,7 @@
                 <tr>
                     <td>{{add $index 1}}</td>
                     <td class="text-left">{{$item.ProductName}}</td>
+                    <td>{{if $item.PackagingName}}{{$item.PackagingName}}{{else}}—{{end}}</td>
                     <td class="text-left">{{$item.InkSeriesName}}</td>
                     <td class="text-left">{{$item.Spec}}</td>
                     <td>{{$item.Unit}}</td>
@@ -295,7 +297,7 @@
                 {{end}}
                 <!-- 汇总行：总数量和总金额在同一行 -->
                 <tr class="total-row total-summary">
-                    <td colspan="5" style="text-align:right; border-right: none;">
+                    <td colspan="7" style="text-align:right; border-right: none;">
                         <span style="font-size:15px;">总数量：</span>
                     </td>
                     <td style="text-align:center; border-left: none; border-right: none;">

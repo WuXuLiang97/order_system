@@ -38,13 +38,14 @@ type outboundLogisticsReq struct {
 }
 
 type outboundItemSnapshot struct {
-	OrderItemID     int
-	ProductID       int
-	ProductName     string
-	Spec            string
-	Unit            string
-	Quantity        float64
-	OrderedQuantity float64
+	OrderItemID         int
+	ProductID           int
+	ProductName         string
+	Spec                string
+	Unit                string
+	Quantity            float64
+	OrderedQuantity     float64
+	PackagingOptionName string
 }
 
 type productStockInfo struct {
@@ -220,6 +221,7 @@ func CreateProductOutbound(w http.ResponseWriter, r *http.Request) {
 		}
 
 		orderedQuantity := 0.0
+		itemPackagingOptionName := ""
 		if req.OrderID > 0 {
 			if it.OrderItemID <= 0 {
 				writeJSONError(w, http.StatusBadRequest, "送货明细缺少订单明细关联")
@@ -234,11 +236,11 @@ func CreateProductOutbound(w http.ResponseWriter, r *http.Request) {
 			var itemProductID int
 			var itemOrderedQuantity float64
 			err := tx.QueryRow(`
-                SELECT product_id, quantity
+                SELECT product_id, quantity, COALESCE(packaging_option_name, '')
                 FROM order_items
                 WHERE id = ? AND order_id = ?
                 FOR UPDATE
-            `, it.OrderItemID, req.OrderID).Scan(&itemProductID, &itemOrderedQuantity)
+            `, it.OrderItemID, req.OrderID).Scan(&itemProductID, &itemOrderedQuantity, &itemPackagingOptionName)
 			if err == sql.ErrNoRows {
 				writeJSONError(w, http.StatusBadRequest, "订单明细不存在或不属于该订单")
 				return
@@ -295,13 +297,14 @@ func CreateProductOutbound(w http.ResponseWriter, r *http.Request) {
 		}
 
 		snaps = append(snaps, outboundItemSnapshot{
-			OrderItemID:     it.OrderItemID,
-			ProductID:       it.ProductID,
-			ProductName:     info.Name,
-			Spec:            info.Spec,
-			Unit:            info.Unit,
-			Quantity:        it.Quantity,
-			OrderedQuantity: orderedQuantity,
+			OrderItemID:         it.OrderItemID,
+			ProductID:           it.ProductID,
+			ProductName:         info.Name,
+			Spec:                info.Spec,
+			Unit:                info.Unit,
+			Quantity:            it.Quantity,
+			OrderedQuantity:     orderedQuantity,
+			PackagingOptionName: itemPackagingOptionName,
 		})
 	}
 
@@ -320,9 +323,9 @@ func CreateProductOutbound(w http.ResponseWriter, r *http.Request) {
 	for _, item := range snaps {
 		if _, err := tx.Exec(`
             INSERT INTO product_outbound_items
-            (outbound_id, order_item_id, product_id, product_name, spec, unit, quantity, ordered_quantity)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `, outboundID, item.OrderItemID, item.ProductID, item.ProductName, item.Spec, item.Unit, item.Quantity, item.OrderedQuantity); err != nil {
+            (outbound_id, order_item_id, product_id, product_name, spec, unit, quantity, ordered_quantity, packaging_option_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, outboundID, item.OrderItemID, item.ProductID, item.ProductName, item.Spec, item.Unit, item.Quantity, item.OrderedQuantity, item.PackagingOptionName); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -344,6 +347,10 @@ func CreateProductOutbound(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := models.ConsumeProductReservationTx(tx, item.OrderItemID, item.ProductID, item.Quantity); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if _, err := models.ConsumeOrderItemPackagingTx(tx, outboundID, outboundNo, item.OrderItemID, item.Quantity, outDate, userID); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
@@ -559,6 +566,31 @@ func DeleteProductOutbound(w http.ResponseWriter, r *http.Request) {
 			CreatedByUserID: userID,
 			OccurredAt:      time.Now(),
 			Remark:          "删除送货单，冲回原销售出库成本",
+		}); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	packagingMovements, err := models.ListStockMovementsByReferenceTx(tx, "product_outbound", int64(id), models.MovementPackagingConsume)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, movement := range packagingMovements {
+		if _, err := models.ApplyStockDeltaTx(tx, models.StockMovementInput{
+			ItemType:        movement.ItemType,
+			ItemID:          movement.ItemID,
+			Quantity:        -movement.Quantity,
+			UnitCost:        movement.UnitCost,
+			MovementType:    models.MovementPackagingReturn,
+			ReferenceType:   "product_outbound",
+			ReferenceID:     int64(id),
+			ReferenceNo:     movement.ReferenceNo,
+			OrderItemID:     movement.OrderItemID,
+			ReversalOf:      movement.ID,
+			CreatedByUserID: userID,
+			OccurredAt:      time.Now(),
+			Remark:          "删除送货单，冲回订单包装材料",
 		}); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return

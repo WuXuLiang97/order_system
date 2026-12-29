@@ -206,9 +206,11 @@ func GetAnalyticsOverview(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN (
 			SELECT order_item_id, -SUM(total_cost) AS actual_cost, COUNT(*) AS movement_count
 			FROM stock_movements
-			WHERE item_type = 'product'
-			  AND order_item_id > 0
-			  AND movement_type IN ('sales_out', 'sales_out_reversal', 'legacy_sales_cost')
+			WHERE order_item_id > 0
+			  AND (
+			       (item_type = 'product' AND movement_type IN ('sales_out', 'sales_out_reversal', 'legacy_sales_cost'))
+			    OR (item_type = 'raw_material' AND movement_type IN ('packaging_consume', 'packaging_return'))
+			  )
 			GROUP BY order_item_id
 		) cost ON cost.order_item_id = oi.id
 		LEFT JOIN (

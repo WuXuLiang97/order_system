@@ -92,11 +92,12 @@
         <table>
             <thead>
                 <tr>
-                    <th style="width:8%;">序号</th>
-                    <th style="width:32%;" class="text-left">产品名称</th>
+                    <th style="width:6%;">序号</th>
+                    <th style="width:28%;" class="text-left">产品名称</th>
+                    <th style="width:14%;">包装方案</th>
                     <th style="width:22%;" class="text-left">规格型号</th>
-                    <th style="width:13%;">单位</th>
-                    <th style="width:15%;">数量</th>
+                    <th style="width:10%;">单位</th>
+                    <th style="width:20%;">数量</th>
                 </tr>
             </thead>
             <tbody>
@@ -104,13 +105,14 @@
                 <tr>
                     <td>{{add $index 1}}</td>
                     <td class="text-left">{{$item.ProductName}}</td>
+                    <td>{{if $item.PackagingName}}{{$item.PackagingName}}{{else}}—{{end}}</td>
                     <td class="text-left">{{$item.Spec}}</td>
                     <td>{{$item.Unit}}</td>
                     <td>{{printf "%g" $item.Quantity}}</td>
                 </tr>
                 {{end}}
                 <tr class="total-row">
-                    <td colspan="4" style="text-align:right;">总数量：</td>
+                    <td colspan="5" style="text-align:right;">总数量：</td>
                     <td>{{printf "%g" .TotalQuantity}}</td>
                 </tr>
             </tbody>

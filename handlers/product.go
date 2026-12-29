@@ -27,10 +27,12 @@ func ListProducts(w http.ResponseWriter, r *http.Request) {
 	// 为每个产品添加 has_bom 字段
 	type ProductWithBOM struct {
 		models.Product
-		HasBOM           bool               `json:"has_bom"`
-		AllowedInkSeries []models.InkSeries `json:"allowed_ink_series"`
+		HasBOM           bool                     `json:"has_bom"`
+		AllowedInkSeries []models.InkSeries       `json:"allowed_ink_series"`
+		PackagingOptions []models.PackagingOption `json:"packaging_options"`
 	}
 	result := make([]ProductWithBOM, len(products))
+	packagingByProduct, _ := models.GetAllActivePackagingOptionsByProduct()
 
 	for i, p := range products {
 		boms, err := models.GetBOMByProduct(p.ID)
@@ -39,7 +41,10 @@ func ListProducts(w http.ResponseWriter, r *http.Request) {
 			hasBOM = len(boms) > 0
 		}
 		allowed, _ := models.GetProductSeriesAllowedInkSeries(p.ProductSeriesID)
-		result[i] = ProductWithBOM{Product: p, HasBOM: hasBOM, AllowedInkSeries: allowed}
+		result[i] = ProductWithBOM{Product: p, HasBOM: hasBOM, AllowedInkSeries: allowed, PackagingOptions: packagingByProduct[p.ID]}
+		if result[i].PackagingOptions == nil {
+			result[i].PackagingOptions = []models.PackagingOption{}
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -78,14 +83,20 @@ func GetProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	allowed, _ := models.GetProductSeriesAllowedInkSeries(product.ProductSeriesID)
+	packagingOptions, _ := models.GetProductPackagingOptions(id)
+	if packagingOptions == nil {
+		packagingOptions = []models.PackagingOption{}
+	}
 	result := struct {
 		models.Product
-		BOM              []models.ProductBOM `json:"bom"`
-		AllowedInkSeries []models.InkSeries  `json:"allowed_ink_series"`
+		BOM              []models.ProductBOM      `json:"bom"`
+		AllowedInkSeries []models.InkSeries       `json:"allowed_ink_series"`
+		PackagingOptions []models.PackagingOption `json:"packaging_options"`
 	}{
 		Product:          *product,
 		BOM:              boms,
 		AllowedInkSeries: allowed,
+		PackagingOptions: packagingOptions,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -113,6 +124,7 @@ func AddProduct(w http.ResponseWriter, r *http.Request) {
 			RawMaterialID int     `json:"raw_material_id"`
 			Quantity      float64 `json:"quantity"`
 		} `json:"bom"`
+		PackagingOptions []models.PackagingOptionInput `json:"packaging_options"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -138,11 +150,23 @@ func AddProduct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.PackagingOptions != nil {
+		if err := models.ValidateProductPackagingOptionsInput(req.PackagingOptions); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 
 	id, err := models.AddProductWithConfig(req.Name, req.Spec, req.Unit, req.Packaging, req.Stock, req.Price, req.ProductSeriesID, req.ColorCode, req.ColorName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if req.PackagingOptions != nil {
+		if err := models.SaveProductPackagingOptions(int(id), req.PackagingOptions); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 保存BOM（如果有）
@@ -187,6 +211,7 @@ func UpdateProduct(w http.ResponseWriter, r *http.Request) {
 			RawMaterialID int     `json:"raw_material_id"`
 			Quantity      float64 `json:"quantity"`
 		} `json:"bom"`
+		PackagingOptions []models.PackagingOptionInput `json:"packaging_options"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -214,11 +239,23 @@ func UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.PackagingOptions != nil {
+		if err := models.ValidateProductPackagingOptionsInput(req.PackagingOptions); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 
 	err := models.UpdateProductWithConfig(req.ID, req.Name, req.Spec, req.Unit, req.Packaging, req.Price, req.ProductSeriesID, req.ColorCode, req.ColorName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if req.PackagingOptions != nil {
+		if err := models.SaveProductPackagingOptions(req.ID, req.PackagingOptions); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 更新BOM

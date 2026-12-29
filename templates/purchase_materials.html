@@ -497,7 +497,8 @@
                 "name name"
                 "actual reserved"
                 "available demand"
-                "transit safety"
+                "packaging transit"
+                "safety safety"
                 "net net"
                 "suggested suggested"
                 "cost cost";
@@ -527,6 +528,7 @@
         .purchase-demand-cell-reserved { grid-area: reserved; }
         .purchase-demand-cell-available { grid-area: available; }
         .purchase-demand-cell-demand { grid-area: demand; }
+        .purchase-demand-cell-packaging { grid-area: packaging; }
         .purchase-demand-cell-transit { grid-area: transit; }
         .purchase-demand-cell-safety { grid-area: safety; }
         .purchase-demand-cell-net {
@@ -607,6 +609,7 @@
                                         <th>订单占用</th>
                                         <th>可用库存</th>
                                         <th>生产/历史需求</th>
+                                        <th>包装需求</th>
                                         <th>在途采购</th>
                                         <th>安全库存</th>
                                         <th>净需求</th>
@@ -1432,7 +1435,7 @@ function loadPurchaseDemand() {
         success: function(data) {
             var tbody = $('#purchaseDemandTableBody').empty();
             if (!Array.isArray(data) || !data.length) {
-                tbody.append('<tr><td colspan="10" class="text-muted text-center">暂无采购需求</td></tr>');
+                tbody.append('<tr><td colspan="11" class="text-muted text-center">暂无采购需求</td></tr>');
                 return;
             }
             data.forEach(function(item) {
@@ -1446,6 +1449,7 @@ function loadPurchaseDemand() {
                         <td class="purchase-demand-cell-reserved" data-label="订单占用">${Number(item.reserved_stock || 0).toFixed(3)}</td>
                         <td class="purchase-demand-cell-available" data-label="可用库存">${Number(item.available_stock || 0).toFixed(3)}</td>
                         <td class="purchase-demand-cell-demand" data-label="生产/历史需求">${Number(item.production_demand || 0).toFixed(3)}</td>
+                        <td class="purchase-demand-cell-packaging" data-label="包装需求">${Number(item.packaging_demand || 0).toFixed(3)}</td>
                         <td class="purchase-demand-cell-transit" data-label="在途采购">${Number(item.in_transit_purchase || 0).toFixed(3)}</td>
                         <td class="purchase-demand-cell-safety" data-label="安全库存">${Number(item.safety_stock || 0).toFixed(3)}</td>
                         <td class="purchase-demand-cell-net ${netClass}" data-label="净需求">${Number(item.net_demand || 0).toFixed(3)}</td>
@@ -1456,7 +1460,7 @@ function loadPurchaseDemand() {
             });
         },
         error: function(xhr) {
-            $('#purchaseDemandTableBody').html('<tr><td colspan="10" class="text-danger text-center">加载采购建议失败：' + xhr.responseText + '</td></tr>');
+            $('#purchaseDemandTableBody').html('<tr><td colspan="11" class="text-danger text-center">加载采购建议失败：' + xhr.responseText + '</td></tr>');
         }
     });
 }

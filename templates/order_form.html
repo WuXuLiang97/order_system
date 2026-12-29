@@ -206,7 +206,7 @@
         overscroll-behavior-x: contain;
     }
     .order-items-grid {
-        min-width: 820px;
+        min-width: 980px;
         margin: 0;
         border-collapse: separate;
         border-spacing: 0;
@@ -273,7 +273,16 @@
         font-size: .73rem;
         line-height: 1.25;
     }
-    .order-grid-value {
+    .order-items-grid .item-packaging-option,
+    .order-items-grid .item-ink-series {
+        min-width: 130px;
+        border-color: #dfe5eb;
+    }
+    .order-items-grid .item-packaging-option:disabled,
+    .order-items-grid .item-ink-series:disabled {
+        background-color: #f8fafc;
+        color: #6b7280;
+    }    .order-grid-value {
         display: block;
         min-height: 1.5rem;
         color: #4b5563;
@@ -367,6 +376,7 @@
             grid-template-areas:
                 "name name"
                 "spec unit"
+                "packaging ink"
                 "qty price"
                 "amount amount";
             gap: .5rem .7rem;
@@ -405,7 +415,29 @@
         .order-items-grid tbody td.order-item-cell-unit {
             grid-area: unit;
         }
-        .order-items-grid tbody td.order-item-cell-qty {
+        .order-items-grid tbody td.order-item-cell-packaging,
+        .order-items-grid tbody td.order-item-cell-ink {
+            display: flex;
+            align-items: baseline;
+            gap: .3rem;
+            font-size: .8rem;
+        }
+        .order-items-grid tbody td.order-item-cell-packaging {
+            grid-area: packaging;
+        }
+        .order-items-grid tbody td.order-item-cell-ink {
+            grid-area: ink;
+        }
+        .order-items-grid tbody td.order-item-cell-packaging::before,
+        .order-items-grid tbody td.order-item-cell-ink::before {
+            content: attr(data-label);
+            display: block;
+            margin-bottom: .2rem;
+            color: #8a94a0;
+            font-size: .7rem;
+            font-weight: 600;
+            line-height: 1.1;
+        }        .order-items-grid tbody td.order-item-cell-qty {
             grid-area: qty;
         }
         .order-items-grid tbody td.order-item-cell-price {
@@ -693,6 +725,7 @@
                                         <th>产品名称 <span class="text-danger">*</span></th>
                                         <th>规格型号</th>
                                         <th>单位</th>
+                                        <th>包装方案</th>
                                         <th>墨水系列 / BOM</th>
                                         <th class="order-grid-number">销售数量 <span class="text-danger">*</span></th>
                                         <th class="order-grid-number">单价</th>
@@ -1451,6 +1484,60 @@ function orderBomMaterialOptions(selectedID) {
     return options;
 }
 
+function orderPackagingHintText(option) {
+    if (!option) return '';
+    if (option.is_bare) return '裸包：不附加包装材料';
+    var items = Array.isArray(option.items) ? option.items : [];
+    if (!items.length) return '该包装方案尚未配置包装材料';
+    return '包装材料：' + items.map(function (item) {
+        return (item.raw_material_name || ('原材料#' + item.raw_material_id)) + ' × ' + Number(item.quantity || 0);
+    }).join('、');
+}
+
+function applyOrderPackagingOptions(row, product, selectedID, legacyZero) {
+    var select = row.find('.item-packaging-option');
+    if (!select.length) return;
+    var options = product && Array.isArray(product.packaging_options) ? product.packaging_options : [];
+    var chosen = parseInt(selectedID, 10) || 0;
+    var html = '';
+    var defaultID = 0;
+    options.forEach(function (option) {
+        var id = parseInt(option.id, 10) || 0;
+        if (!id) return;
+        var label = option.name || ('包装方案#' + id);
+        if (option.is_bare) {
+            label = '裸包（默认）';
+            defaultID = id;
+        }
+        html += '<option value="' + id + '">' + orderEscape(label) + '</option>';
+    });
+    if (!options.length && !legacyZero) {
+        html = '<option value="0">裸包</option>';
+    } else if (legacyZero && !chosen) {
+        html = '<option value="0">未配置（历史订单）</option>' + html;
+    } else if (!chosen && defaultID > 0) {
+        chosen = defaultID;
+    }
+    if (chosen > 0 && html.indexOf('value="' + chosen + '"') === -1) {
+        html += '<option value="' + chosen + '">已选包装方案 #' + chosen + '</option>';
+    }
+    select.html(html);
+    select.val(String(chosen));
+    var option = options.find(function (entry) { return Number(entry.id) === Number(chosen); });
+    row.find('.item-packaging-hint').text(orderPackagingHintText(option));
+}
+
+$(document).on('change.orderPackaging', '.item-packaging-option', function () {
+    var row = $(this).closest('tr');
+    var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
+    var product = orderProducts.find(function (entry) { return Number(entry.id) === productID; });
+    var optionID = parseInt($(this).val(), 10) || 0;
+    var option = product && Array.isArray(product.packaging_options)
+        ? product.packaging_options.find(function (entry) { return Number(entry.id) === optionID; })
+        : null;
+    row.find('.item-packaging-hint').text(orderPackagingHintText(option));
+    EntityEditor.markDirty();
+});
 function applyOrderInkSeriesOptions(row, product, selectedID) {
     var select = row.find('.item-ink-series');
     if (!select.length) return;
@@ -1462,7 +1549,7 @@ function applyOrderInkSeriesOptions(row, product, selectedID) {
     });
     select.html(options);
     var chosen = Number(selectedID || 0) || defaultID;
-    if (chosen > 0 && select.find('option[value="' + chosen + '"]').length === 0) {
+    if (chosen > 0 && html.indexOf('value="' + chosen + '"') === -1) {
         select.append('<option value="' + chosen + '">已选墨水系列 #' + chosen + '</option>');
     }
     select.val(String(chosen));
@@ -1628,6 +1715,7 @@ function selectOrderProduct(input, productID) {
     row.find('.item-price').val(Number(product.price || 0).toFixed(2));
     row.find('.item-quantity').val(row.find('.item-quantity').val() || 1);
     row.find('.item-product-hint').text(orderProductRowMeta(product));
+    applyOrderPackagingOptions(row, product, 0, false);
     applyOrderInkSeriesOptions(row, product, 0);
     row.find('.item-bom-customized').val('0');
     row.find('.item-bom-json').val('');
@@ -1665,7 +1753,11 @@ function loadOrderProducts() {
                 var row = $(this);
                 var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
                 var product = orderProducts.find(function (p) { return Number(p.id) === productID; });
-                if (product) applyOrderInkSeriesOptions(row, product, parseInt(row.find('.item-ink-series').val(), 10) || 0);
+                if (product) {
+                    var packagingSelect = row.find('.item-packaging-option');
+                    applyOrderPackagingOptions(row, product, parseInt(packagingSelect.val(), 10) || 0, packagingSelect.attr('data-legacy') === '1');
+                    applyOrderInkSeriesOptions(row, product, parseInt(row.find('.item-ink-series').val(), 10) || 0);
+                }
             });
             if (orderProductAutocompleteInput && orderProductAutocompleteInput.length) {
                 var keyword = isMobileOrderProductAutocomplete()
@@ -1692,6 +1784,7 @@ function orderItemRowHtml(item) {
     var amount = item.amount == null ? ((parseFloat(quantity) || 0) * (parseFloat(price) || 0)).toFixed(2) : Number(item.amount || 0).toFixed(2);
     var disabled = orderItemsReadOnly ? 'disabled' : '';
     var bomButtonDisabled = (orderItemsReadOnly && !orderCanReviseBOM) ? 'disabled' : '';
+    var packagingLegacy = (!item.packaging_option_id && (parseInt(item.order_item_id, 10) || 0) > 0) ? '1' : '0';
     var mobilePicker = isMobileOrderProductAutocomplete();
     var pickerAttrs = mobilePicker ? 'readonly inputmode="none" aria-haspopup="dialog" ' : '';
     var productPlaceholder = mobilePicker ? '点击选择产品' : '输入产品名称、规格或包装';
@@ -1704,6 +1797,7 @@ function orderItemRowHtml(item) {
         '<div class="order-item-hint item-product-hint"></div></td>' +
         '<td class="order-item-cell-spec" data-label="规格"><span class="order-grid-value item-spec' + specClass + '">' + specText + '</span></td>' +
         '<td class="order-item-cell-unit" data-label="单位"><span class="order-grid-value item-unit' + unitClass + '">' + unitText + '</span></td>' +
+        '<td class="order-item-cell-packaging" data-label="包装方案"><select class="form-select form-select-sm item-packaging-option" data-legacy="' + packagingLegacy + '" ' + disabled + '></select><div class="order-item-hint item-packaging-hint"></div></td>' +
         '<td class="order-item-cell-ink" data-label="墨水系列 / BOM"><select class="form-select form-select-sm item-ink-series" ' + disabled + '></select><input type="hidden" class="item-bom-customized" value="' + (item.bom_customized ? '1' : '0') + '"><input type="hidden" class="item-bom-json" value="' + orderEscape(orderBOMJSONFromItem(item)) + '"><button type="button" class="btn btn-link btn-sm p-0 item-bom-button" onclick="openOrderBomModal(this)" ' + bomButtonDisabled + '>查看/修改 BOM</button><div class="order-item-hint item-bom-hint"></div></td>' +
         '<td class="order-grid-number order-item-cell-qty" data-label="销售数量"><input type="number" class="form-control item-quantity" min="1" step="1" inputmode="numeric" value="' + orderEscape(quantity) + '" ' + disabled + ' oninput="recalcOrderItem(this)"></td>' +
         '<td class="order-grid-number order-item-cell-price" data-label="单价"><input type="number" class="form-control item-price" min="0" step="0.01" inputmode="decimal" value="' + orderEscape(price) + '" ' + disabled + ' oninput="recalcOrderItem(this)"></td>' +
@@ -1716,6 +1810,8 @@ function renderOrderItemRow(item) {
     var row = $('#orderItems .order-item-row:last');
     var productID = parseInt(row.find('.item-product-id').val(), 10) || 0;
     var product = orderProducts.find(function (p) { return Number(p.id) === productID; }) || {};
+    var packagingSelect = row.find('.item-packaging-option');
+    applyOrderPackagingOptions(row, product, item.packaging_option_id || 0, packagingSelect.attr('data-legacy') === '1');
     applyOrderInkSeriesOptions(row, product, item.ink_series_id || 0);
     if (item.bom_customized) row.find('.item-bom-hint').text('客户定制 BOM');
     recalcOrderSummary();
@@ -1787,6 +1883,7 @@ function validateOrderItems() {
             quantity: quantity,
             price: price,
             ink_series_id: parseInt(row.find('.item-ink-series').val(), 10) || 0,
+            packaging_option_id: parseInt(row.find('.item-packaging-option').val(), 10) || 0,
             bom_customized: row.find('.item-bom-customized').val() === '1',
             bom_note: String(row.find('.item-bom-note').val() || '').trim(),
             bom: parseOrderRowBOM(row)
@@ -1810,6 +1907,7 @@ function collectOrderDraftItems() {
             quantity: quantity,
             price: price,
             ink_series_id: parseInt(row.find('.item-ink-series').val(), 10) || 0,
+            packaging_option_id: parseInt(row.find('.item-packaging-option').val(), 10) || 0,
             bom_customized: row.find('.item-bom-customized').val() === '1',
             bom_note: String(row.find('.item-bom-note').val() || '').trim(),
             bom: parseOrderRowBOM(row)

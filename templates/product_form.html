@@ -159,6 +159,31 @@
                     <div class="text-muted small mt-2" id="productBOMStatus"></div>
                 </div>
             </section>
+
+            <section class="editor-section" id="product-packaging">
+                <div class="editor-section-header">
+                    <div>
+                        <h5><i class="bi bi-box2-heart"></i> 订单包装方案</h5>
+                        <div class="small text-muted mt-1">裸包是常规库存默认方式；彩盒等方案只在订单选择时进入包装 BOM，不参与生产领料，实际出库时再扣减包装材料。</div>
+                    </div>
+                    <span class="badge rounded-pill text-bg-light border" id="productPackagingCount">裸包 + 0 个方案</span>
+                </div>
+                <div class="editor-section-body">
+                    <div class="alert alert-light border py-2 small mb-3">
+                        <strong>库存口径：</strong>彩盒订单仍占用裸包成品库存；系统按订单未发货数量计算彩盒需求，裸品库存充足时不会漏算彩盒。
+                    </div>
+                    <div class="d-flex align-items-center gap-2 mb-3">
+                        <span class="badge bg-secondary">系统默认</span>
+                        <strong>裸包</strong>
+                        <span class="text-muted small">不附加包装材料</span>
+                    </div>
+                    <div id="productPackagingOptions"></div>
+                    <button type="button" class="btn btn-outline-primary btn-sm" onclick="addProductPackagingOption()">
+                        <i class="bi bi-plus-circle"></i> 添加包装方案
+                    </button>
+                    <div class="small text-muted mt-2">例如：标准彩盒、定制彩盒。每个方案至少配置一条包装材料；包装材料请先在原材料中分类为“包装”。</div>
+                </div>
+            </section>
         </form>
     </main>
 </div>
@@ -179,12 +204,14 @@
 </div>
 
 <datalist id="productMaterialAutocompleteOptions"></datalist>
+<datalist id="packagingMaterialAutocompleteOptions"></datalist>
 {{end}}
 
 {{define "scripts"}}
 <script>
 var productEditorMaterials = [];
 var productMaterialAutocomplete = null;
+var packagingMaterialAutocomplete = null;
 var productEditorIsEdit = false;
 var productEditorSeries = [];
 var productEditorCommonBOM = [];
@@ -333,7 +360,10 @@ function loadProductEditorMaterials() {
             productEditorMaterials = Array.isArray(data) ? data : [];
             initProductMaterialAutocomplete();
             productMaterialAutocomplete.setItems(productEditorMaterials);
+            initPackagingMaterialAutocomplete();
+            packagingMaterialAutocomplete.setItems(packagingMaterialItems());
             hydrateProductBOMMaterialNames();
+            hydratePackagingMaterialRows();
         },
         error: function (xhr) {
             EntityEditor.notify('加载原材料失败：' + EntityEditor.parseJSONResponse(xhr, '请求失败'), 'error');
@@ -341,6 +371,156 @@ function loadProductEditorMaterials() {
     });
 }
 
+function packagingMaterialItems() {
+    return productEditorMaterials.filter(function (material) {
+        return String(material.material_category || '') === 'packaging';
+    });
+}
+
+function applyPackagingMaterial(material, input) {
+    var row = $(input).closest('tr');
+    if (!material || !row.length) return;
+    row.find('.packaging-material-id').val(material.id);
+    row.find('.packaging-material-unit').text(material.unit || '-');
+}
+
+function initPackagingMaterialAutocomplete() {
+    if (packagingMaterialAutocomplete) return;
+    packagingMaterialAutocomplete = AutoComplete.create({
+        name: 'product_packaging_material',
+        inputSelector: '.packaging-material-name',
+        hiddenSelector: '.packaging-material-id',
+        datalistSelector: '#packagingMaterialAutocompleteOptions',
+        getId: function (material) { return material.id; },
+        getDisplay: productMaterialDisplay,
+        getAliases: function (material) {
+            return [material.name, material.spec, material.unit, productMaterialDisplay(material)];
+        },
+        sortItems: function (a, b) {
+            return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+        },
+        onSelect: applyPackagingMaterial,
+        onClear: function (_, input) {
+            var row = $(input).closest('tr');
+            row.find('.packaging-material-id').val(0);
+            row.find('.packaging-material-unit').text('-');
+        }
+    });
+}
+
+function packagingBOMRowHtml(item) {
+    item = item || {};
+    var materialID = parseInt(item.raw_material_id || 0, 10) || 0;
+    var material = productEditorMaterials.find(function (entry) { return parseInt(entry.id, 10) === materialID; });
+    var display = material ? productMaterialDisplay(material) : (item.raw_material_name || '');
+    var unit = material ? (material.unit || '-') : (item.unit || '-');
+    var quantity = item.quantity == null ? '' : item.quantity;
+    return '<tr class="packaging-bom-row">' +
+        '<td><input type="hidden" class="packaging-material-id" value="' + materialID + '">' +
+        '<input type="text" class="form-control form-control-sm packaging-material-name" value="' + productEscape(display) + '" placeholder="输入包装材料名称、规格或单位" autocomplete="off" spellcheck="false" list="packagingMaterialAutocompleteOptions" aria-autocomplete="list" aria-controls="packagingMaterialAutocompleteOptions"></td>' +
+        '<td style="width:150px;"><input type="number" class="form-control form-control-sm packaging-bom-quantity" min="0.001" step="0.001" value="' + productEscape(quantity) + '" placeholder="单件用量"></td>' +
+        '<td class="packaging-material-unit" style="width:70px;">' + productEscape(unit) + '</td>' +
+        '<td style="width:52px;" class="text-end"><button type="button" class="btn btn-link btn-sm text-danger p-0" onclick="removePackagingBOMRow(this)" title="删除此材料"><i class="bi bi-trash"></i></button></td></tr>';
+}
+
+function hydratePackagingMaterialRows() {
+    $('#productPackagingOptions .packaging-bom-row').each(function () {
+        var row = $(this);
+        var id = parseInt(row.find('.packaging-material-id').val(), 10) || 0;
+        if (!id) return;
+        var material = productEditorMaterials.find(function (entry) { return parseInt(entry.id, 10) === id; });
+        if (material) {
+            row.find('.packaging-material-name').val(productMaterialDisplay(material));
+            row.find('.packaging-material-unit').text(material.unit || '-');
+        }
+    });
+}
+
+function addPackagingBOMRow(button) {
+    $(button).closest('.product-packaging-option').find('.packaging-bom-rows').append(packagingBOMRowHtml({}));
+}
+
+function removePackagingBOMRow(button) {
+    var card = $(button).closest('.product-packaging-option');
+    if (card.find('.packaging-bom-row').length <= 1) {
+        var row = $(button).closest('tr');
+        row.find('input').val('');
+        row.find('.packaging-material-unit').text('-');
+        return;
+    }
+    $(button).closest('tr').remove();
+}
+
+function recalcProductPackagingSummary() {
+    var count = $('#productPackagingOptions .product-packaging-option').length;
+    $('#productPackagingCount').text('裸包 + ' + count + ' 个方案');
+}
+
+function removeProductPackagingOption(button) {
+    if (!confirm('确定移除该包装方案吗？已提交历史订单的快照不会受影响。')) return;
+    $(button).closest('.product-packaging-option').remove();
+    recalcProductPackagingSummary();
+    EntityEditor.markDirty();
+}
+
+function addProductPackagingOption(option) {
+    option = option || {};
+    var optionID = parseInt(option.id || 0, 10) || 0;
+    var name = option.name || '';
+    var card = $('<div class="card border mb-3 product-packaging-option">' +
+        '<div class="card-body">' +
+        '<div class="d-flex align-items-center gap-2 mb-2">' +
+        '<input type="hidden" class="packaging-option-id" value="' + optionID + '">' +
+        '<input type="text" class="form-control form-control-sm packaging-option-name" style="max-width:280px;" value="' + productEscape(name) + '" placeholder="方案名称，例如：标准彩盒">' +
+        '<span class="small text-muted">订单选中后按未发货数量准备包材</span>' +
+        '<button type="button" class="btn btn-sm btn-outline-danger ms-auto" onclick="removeProductPackagingOption(this)"><i class="bi bi-trash"></i> 移除方案</button>' +
+        '</div>' +
+        '<div class="table-responsive"><table class="table table-sm align-middle mb-2"><thead><tr><th>包装材料</th><th>每个成品用量</th><th>单位</th><th></th></tr></thead><tbody class="packaging-bom-rows"></tbody></table></div>' +
+        '<button type="button" class="btn btn-outline-secondary btn-sm" onclick="addPackagingBOMRow(this)"><i class="bi bi-plus-circle"></i> 添加包装材料</button>' +
+        '</div></div>');
+    $('#productPackagingOptions').append(card);
+    var items = Array.isArray(option.items) ? option.items : [];
+    if (!items.length) items = [{}];
+    items.forEach(function (item) { card.find('.packaging-bom-rows').append(packagingBOMRowHtml(item)); });
+    recalcProductPackagingSummary();
+}
+
+function collectProductPackagingOptions() {
+    var options = [];
+    var errors = [];
+    var names = {};
+    $('#productPackagingOptions .product-packaging-option').each(function (optionIndex) {
+        var card = $(this);
+        var optionID = parseInt(card.find('.packaging-option-id').val(), 10) || 0;
+        var name = String(card.find('.packaging-option-name').val() || '').trim();
+        if (!name) errors.push('第 ' + (optionIndex + 1) + ' 个包装方案：请输入方案名称');
+        else if (name === '裸包') errors.push('“裸包”是系统默认方案名称，不能重复使用');
+        else if (names[name]) errors.push('包装方案名称“' + name + '”重复');
+        names[name] = true;
+        var items = [];
+        var seenMaterials = {};
+        var optionErrorCount = errors.length;
+        card.find('.packaging-bom-row').each(function (rowIndex) {
+            var row = $(this);
+            var materialID = parseInt(row.find('.packaging-material-id').val(), 10) || 0;
+            var quantity = parseFloat(row.find('.packaging-bom-quantity').val()) || 0;
+            if (!materialID && !quantity) return;
+            if (materialID <= 0 || quantity <= 0) {
+                errors.push('包装方案“' + (name || ('#' + (optionIndex + 1))) + '”第 ' + (rowIndex + 1) + ' 行：请选择包装材料并填写大于 0 的用量');
+                return;
+            }
+            if (seenMaterials[materialID]) {
+                errors.push('包装方案“' + (name || ('#' + (optionIndex + 1))) + '”重复添加了同一包装材料');
+                return;
+            }
+            seenMaterials[materialID] = true;
+            items.push({ raw_material_id: materialID, quantity: quantity });
+        });
+        if (!items.length && errors.length === optionErrorCount) errors.push('包装方案“' + (name || ('#' + (optionIndex + 1))) + '”至少需要一条包装材料');
+        options.push({ id: optionID, name: name, items: items });
+    });
+    return { options: options, errors: errors };
+}
 function productBOMRowHtml(item) {
     item = item || {};
     var materialID = parseInt(item.raw_material_id || item.id || 0, 10) || 0;
@@ -416,6 +596,12 @@ function saveProductEditor() {
         EntityEditor.focusField('#productBOMRows .product-bom-row .bom-material-name');
         return false;
     }
+    var packaging = collectProductPackagingOptions();
+    if (packaging.errors.length) {
+        EntityEditor.notify(packaging.errors.join('；'), 'error');
+        EntityEditor.focusField('#productPackagingOptions .packaging-option-name');
+        return false;
+    }
     var data = {
         name: name,
         spec: ($('#productSpec').val() || '').trim(),
@@ -425,7 +611,8 @@ function saveProductEditor() {
         product_series_id: parseInt($('#productSeries').val(), 10) || 0,
         color_code: ($('#productColorCode').val() || '').trim(),
         color_name: ($('#productColorName').val() || '').trim(),
-        bom: bom.items
+        bom: bom.items,
+        packaging_options: packaging.options
     };
     if (productEditorIsEdit) data.id = parseInt($('#productId').val(), 10) || 0;
     return EntityEditor.save({
@@ -454,6 +641,12 @@ function loadProductForEdit(id) {
             $('#productColorName').val(data.color_name || '');
             loadProductCommonBOM(data.product_series_id || 0);
             loadProductInkBOM(data.id || id);
+            $('#productPackagingOptions').empty();
+            (Array.isArray(data.packaging_options) ? data.packaging_options : []).forEach(function (option) {
+                if (!option.is_bare) addProductPackagingOption(option);
+            });
+            hydratePackagingMaterialRows();
+            recalcProductPackagingSummary();
             $('#productBOMRows').empty();
             var bom = Array.isArray(data.bom) ? data.bom : [];
             if (!bom.length) addProductBOMRow();
@@ -482,6 +675,7 @@ $(document).ready(function () {
             renderProductInkBOM({});
             loadProductEditorMaterials();
             addProductBOMRow();
+            recalcProductPackagingSummary();
             EntityEditor.markClean();
         }
     });
