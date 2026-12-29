@@ -1234,22 +1234,40 @@ func productBOMLinesTx(q queryer, productID int) ([]BOMLine, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var result []BOMLine
+	type scannedLine struct {
+		line     BOMLine
+		category string
+	}
+	var scanned []scannedLine
 	for rows.Next() {
-		var line BOMLine
-		var category string
-		if err := rows.Scan(&line.RawMaterialID, &line.RawMaterialName, &line.Spec, &line.Unit,
-			&line.Quantity, &category, &line.ColorCode, &line.ColorName, &line.ColorSlot); err != nil {
+		var item scannedLine
+		if err := rows.Scan(&item.line.RawMaterialID, &item.line.RawMaterialName, &item.line.Spec, &item.line.Unit,
+			&item.line.Quantity, &item.category, &item.line.ColorCode, &item.line.ColorName, &item.line.ColorSlot); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		if err := applyInkMaterialLine(q, &line, category); err != nil {
+		scanned = append(scanned, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	// applyInkMaterialLine 会再次查询数据库，必须先关闭上方结果集，
+	// 否则同一事务连接会出现 busy buffer 并最终报 driver: bad connection。
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	result := make([]BOMLine, 0, len(scanned))
+	for _, item := range scanned {
+		line := item.line
+		if err := applyInkMaterialLine(q, &line, item.category); err != nil {
 			return nil, err
 		}
 		line.SourceType = "product"
 		result = append(result, line)
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func fillRawMaterialLine(q queryer, line *BOMLine) error {
